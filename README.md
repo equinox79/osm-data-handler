@@ -1,0 +1,250 @@
+# osm-data-handler
+
+Geofabrik の OSM PBF ファイル（`.osm.pbf`）から、**国 (`country`)・都道府県/州 (`prefecture`)・市区町村/郡 (`municipality`)** の 3 階層行政界ポリゴンを抽出・統合・共有境界保持簡略化・検証・パック出力するための Rust 製 CLI ツールです。
+
+オフライン逆ジオコーダ（`mgc-micro-geocoder` / `mgc.bin` 形式など）向けのデータ生成から、ブラウザ上でのポリゴン検証まで一貫して行えます。
+
+## 主な機能
+
+- **Geofabrik ダウンロード支援 (`geofabrik` / `gf`)**: サーバー負荷に配慮した単一ストリーム順次 DL（待機秒数・レジューム・MD5 自動検証・`_downloads.json` 記録・更新チェック）。
+- **高速 3 パス並列 PBF 抽出 (`extract` / `batch`)**: 全アジア 45 カ国＋ロシア極東の **46 プロファイル** に対応。`gcc-states`・`malaysia-singapore-brunei` などの複数国パックも自動展開。
+- **共有境界保持・階層別ポリゴン簡略化 (`sim`)**: 隣接ポリゴン間の隙間や重なりを出さない Douglas-Peucker 簡略化（量子化 `1e-4 deg ≈ 11.1m`）とサイズシミュレーション。
+- **`mgc.bin` 向け地域パック生成＆フルサイズ試算 (`pack`)**: 親階層からの日本語/英語表示名自動解決、`mgc-build` 互換プロパティ付与、`s_grid`・`s_blist`・文字列テーブルを含む実測 `mgc.bin` サイズ試算、アプリ組込用 `manifest.json` 出力。
+- **内蔵ブラウザ検証ビューア (`serve`)**: 3 階層表示切替、クリック／座標逆ジオコーディング、日英名検索、生頂点表示、リアルタイム簡略化シミュレータ＋地図重畳比較。
+
+---
+
+## 動作環境・ビルド・テスト
+
+- **Rust**: 1.75 以上（Windows / Linux / macOS 対応）
+- **`curl`**: `geofabrik` サブコマンドのダウンロード・更新チェックに使用（Windows では `curl.exe`、Linux / macOS では `curl` を自動選択）
+
+```powershell
+cargo build --release
+cargo test
+```
+
+実行ファイルは `target\release\osm-data-handler.exe`（Linux / macOS では `target/release/osm-data-handler`）に生成されます。
+
+---
+
+## クイックスタート（全アジア一括ワークフロー）
+
+```powershell
+# 任意: Geofabrik PBF の保存先を環境変数で指定（未指定時はカレント配下の .\geofabrik）
+# $env:GEOFABRIK_DIR = "D:\data\geofabrik"
+
+# 1. Geofabrik から PBF をダウンロード
+.\target\release\osm-data-handler.exe gf list asia
+.\target\release\osm-data-handler.exe gf download japan south-korea taiwan
+
+# 2. DL 済み全 PBF を一括抽出 → 統合 → 階層別簡略化（国 200m / 都道府県 100m / 市区町村 50m）
+.\target\release\osm-data-handler.exe batch `
+  --out-dir output\raw `
+  --merge-simplified output\asia-all-200-100-50m.geojson `
+  --country-tol 200 --prefecture-tol 100 --municipality-tol 50
+
+# 3. 既知 38 都市での逆ジオコーディング検証
+.\target\release\osm-data-handler.exe verify output\asia-all-200-100-50m.geojson
+
+# 4. ブラウザ検証ビューア起動
+.\target\release\osm-data-handler.exe serve output\asia-all-200-100-50m.geojson --port 8787
+
+# 5. アプリ組込用の地域分割パック＋Admin1 コアパック＋manifest.json を生成
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\packs --lang ja
+```
+
+---
+
+## コマンドリファレンス
+
+### 1. Geofabrik ダウンロード支援 (`geofabrik` / 短縮名 `gf`)
+
+既定の保存先ルートは `geofabrik`（`--dir` または環境変数 `GEOFABRIK_DIR` で変更可能）で、`https://download.geofabrik.de/` と同一の階層（例: `asia\japan\japan-261209.osm.pbf`）で保存されます。DL 履歴は `_downloads.json` に自動記録されます。
+
+```powershell
+# DL 済 / 未 DL の一覧表示
+.\target\release\osm-data-handler.exe gf list                  # 世界の国・主要地域一覧
+.\target\release\osm-data-handler.exe gf list --continents     # 大陸一覧と配下の DL 進捗 (例: 38/39)
+.\target\release\osm-data-handler.exe gf list asia             # アジア配下の全地域
+.\target\release\osm-data-handler.exe gf list -d               # DL 済みのみ
+.\target\release\osm-data-handler.exe gf list asia -m          # アジアの未 DL のみ
+.\target\release\osm-data-handler.exe gf list --json           # JSON 出力
+
+# 大陸一覧 / キーワード・ISO コード検索
+.\target\release\osm-data-handler.exe gf search
+.\target\release\osm-data-handler.exe gf search asia --children
+.\target\release\osm-data-handler.exe gf search JP
+
+# ダウンロード（ID / パス / ISO3166-1 / ISO3166-2 / 英語名で複数指定可）
+.\target\release\osm-data-handler.exe gf download japan KR TW --dry-run
+.\target\release\osm-data-handler.exe gf download afghanistan --delay-secs 5
+
+# ローカル保存済み PBF の一覧と Geofabrik 最新版との更新チェック
+.\target\release\osm-data-handler.exe gf status
+.\target\release\osm-data-handler.exe gf status --check-updates
+```
+
+主なダウンロードオプション:
+- `--dry-run`: 実際のダウンロードを行わず、解決先 URL・サイズ・保存先のみ確認
+- `--delay-secs <N>`: 連続ダウンロード時のファイル間待機秒数（既定: `5` 秒）
+- `--limit-rate <RATE>`: 帯域制限（例: `2M`, `500K`）
+- `--as-latest`: 日付ファイル名ではなく `*-latest.osm.pbf` として保存
+- `--force`: 同サイズファイルが既存でも再ダウンロード
+- `--no-verify`: ダウンロード後の MD5 検証をスキップ
+- `--refresh-index`: キャッシュ済みインデックス（`_index-v1-nogeom.json`、24 時間有効）を強制再取得
+
+---
+
+### 2. 行政界の調査・抽出・統合・検証 (`inspect` / `extract` / `batch` / `merge` / `verify`)
+
+```powershell
+# PBF 内の admin_level 構成とサンプルリレーションを確認
+.\target\release\osm-data-handler.exe inspect geofabrik\asia\japan\japan-261209.osm.pbf
+
+# 単一 PBF から 3 階層ポリゴンを抽出（プロファイルはパスから自動判定、--country で明示も可）
+.\target\release\osm-data-handler.exe extract geofabrik\asia\japan\japan-261209.osm.pbf -o output\japan-admin-3levels.geojson
+.\target\release\osm-data-handler.exe extract geofabrik\asia\gcc-states\gcc-states-261209.osm.pbf -o output\sa.geojson --country SA
+
+# 複数 GeoJSON を 1 ファイルに結合（(level, osm_id) で重複除去）
+.\target\release\osm-data-handler.exe merge output\raw\jp-admin-3levels.geojson output\raw\kr-admin-3levels.geojson -o output\jp-kr.geojson
+
+# 抽出結果の妥当性確認（全アジア 38 都市での逆ジオコーディング）
+.\target\release\osm-data-handler.exe verify output\asia-all-200-100-50m.geojson
+```
+
+`extract` の主なオプション:
+- `--country <CODE>`: 国/地域プロファイル（例: `JP`, `CN`, `KR`, `TW`, `PH`, `TH`, `VN`, `ID`, `IN`, `SA`, `AE`, `RU-FE` 等 46 プロファイル）
+- `--admin1-levels` / `--admin2-levels`: OSM の `admin_level` をカンマ区切りで手動上書き（例: `--admin2-levels 7,8`）
+- `--ward-mode <wards|cities|both>`（日本向け、既定: `wards`）
+  - `wards`: 政令指定都市（20 市）を行政区（`admin_level=8`、171 区）単位で出力
+  - `cities`: 政令指定都市を市全体（`admin_level=7`）で出力
+  - `both`: 市全体と行政区の両方を出力
+- `--include-unaffiliated`: 日本の `所属未定地` を含める（既定では除外）
+
+---
+
+### 3. ポリゴン簡略化シミュレーション (`sim`)
+
+共有境界を壊さないトポロジ保持 Douglas-Peucker で、複数許容誤差ごとの頂点数・GeoJSON・gzip・`mgc.bin` ポリゴン本体（`s_pidx + s_pdata`）のサイズを比較できます。
+
+```powershell
+# 複数許容誤差の一括比較（階層別内訳つき）
+.\target\release\osm-data-handler.exe sim output\japan-admin-3levels.geojson --by-level
+
+# 階層別許容誤差（国 200m / 都道府県 100m / 市区町村 50m）で簡略化 GeoJSON を書き出し
+.\target\release\osm-data-handler.exe sim output\japan-admin-3levels.geojson `
+  --country-tol 200 --prefecture-tol 100 --municipality-tol 50 `
+  --export output\japan-admin-3levels-200-100-50m.geojson
+```
+
+---
+
+### 4. 地域分割パック＆`mgc.bin` 互換エクスポート (`pack`)
+
+デスクトップアプリや画像管理ソフト等への組み込みを想定し、**地域ごとの `municipality` パック**と**広域 `Admin1` コアパック**を生成します。`mgc-build` と同じ 7 セクション（`s_grid`・`s_blist`・`strings` 込み）のフル `mgc.bin` サイズも自動計測します。
+
+```powershell
+# 全地域パック（50m vs 100m / cell_deg 比較 / Admin1 100・200・500m / 単一 vs 分割）のフルベンチマーク
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --compare --lang ja
+
+# 全 8 パック（mgc-build 互換 GeoJSON）＋ manifest.json を一括出力
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\packs --lang ja
+
+# 特定パックのみ条件指定で出力（例: asia-admin1 を cell_deg=0.25° で生成）
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\packs `
+  --packs asia-admin1 --tol 200 --cell-deg 0.25 --lang ja
+```
+
+主なオプション:
+- `--packs <all|id,...>`: 対象パック（`jp`, `asia-east`, `asia-se`, `asia-south`, `asia-central`, `asia-west`, `ru-fe`, `asia-admin1`）
+- `--lang <ja|en|native>`（既定: `ja`）: 表示名解決の優先順（`ja`: `name_ja → name_en → name`、`en`: `name_en → name`）
+- `--mgc-compat <true|false>`（既定: `true`）: `mgc-build` へ直接投入できる `N03_007` / `N03_001` / `N03_004` を付与
+- `--tol <m>` / `--cell-deg <deg>`: 許容誤差・グリッド解像度のグローバル上書き
+
+#### 組み込み向け地域パックの実測サイズ目安（全アジア 46 プロファイル）
+
+| パック ID | 対象 | 許容誤差 / `cell_deg` | Feature 数 | `mgc.bin` 全体 | `mgc.bin.gz` |
+|---|---|---:|---:|---:|---:|
+| **`jp`** | 日本 (Admin2) | `50m` / `0.05°` | 1,892 | **2.31 MiB** | **830.9 KiB** |
+| **`asia-admin1`** | アジア 45 カ国 (Admin1 コア) | `200m` / `0.25°` | 929 | **2.12 MiB** | **1.31 MiB** |
+| `asia-east` | 東アジア JP 除く (CN/KR/KP/TW/MN) | `100m` / `0.10°` | 4,017 | 4.79 MiB | 3.06 MiB |
+| `asia-se` | 東南アジア 11 カ国 | `100m` / `0.10°` | 6,709 | 4.07 MiB | 2.55 MiB |
+| `asia-south` | 南アジア 8 カ国 | `100m` / `0.10°` | 2,831 | 2.75 MiB | 1.74 MiB |
+| `asia-central` | 中央アジア 5 カ国 | `100m` / `0.10°` | 601 | 945.4 KiB | 456.5 KiB |
+| `asia-west` | 西アジア・中東・コーカサス 15 カ国 | `100m` / `0.10°` | 1,911 | 1.37 MiB | 761.7 KiB |
+| `ru-fe` | ロシア極東連邦管区 | `100m` / `0.25°` | 174 | 1.47 MiB | 599.6 KiB |
+
+*(参考: `jp` + `asia-admin1 (0.25°)` の標準同梱セットは非圧縮 **4.43 MiB** / gzip **2.14 MiB**)*
+
+---
+
+### 5. ブラウザ検証ビューア (`serve`)
+
+```powershell
+.\target\release\osm-data-handler.exe serve output\asia-all-200-100-50m.geojson --port 8787
+```
+
+起動後、ブラウザで `http://127.0.0.1:8787/` を開きます。
+- 3 階層（国 / 都道府県 / 市区町村）の表示切替、地理院地図 / OSM ベースマップ切替
+- 地図クリックまたは緯度経度入力による高速逆ジオコーディング（`/api/lookup`、約 0.1〜0.3ms）
+- 日本語名・英語名・OSM ID・コードによるインクリメンタル検索
+- 選択フィーチャの生頂点ドット・外周／穴の強調表示
+- 画面内からのリアルタイム簡略化シミュレータ＆地図重畳比較（`/api/sim`, `/api/sim-features`）
+
+---
+
+## 出力 GeoJSON のプロパティ
+
+1 行 1 Feature 形式の標準 GeoJSON (`FeatureCollection`) で出力されます。
+
+### 基本プロパティ (`extract` / `batch` / `merge` / `sim`)
+
+| プロパティ | 内容 | 例 |
+|---|---|---|
+| `level` | 階層区分 | `"country"` / `"prefecture"` / `"municipality"` |
+| `admin_level` | OSM の `admin_level` | `2` / `3` / `4` / `5` / `6` / `7` / `8` |
+| `osm_id` | OSM リレーション ID | `382313`, `1543125`, `413415` |
+| `name` | OSM 現地語名（日本の政令市の区は「市名＋区名」） | `"日本"`, `"北海道"`, `"札幌市中央区"`, `"เขตคลองสาน"` |
+| `name_en` | 英語名 (`name:en`) | `"Japan"`, `"Chuo Ward"`, `"Khlong San District"` |
+| `name_ja` | 日本語名 (`name:ja`) | `"日本"`, `"タイ王国"`, `"バンコク"` |
+| `country` | 所属国名（現地語） | `"日本"`, `"ประเทศไทย"` |
+| `prefecture` | 所属都道府県/州名（現地語、国レベルは `null`） | `"北海道"`, `"กรุงเทพมหานคร"` |
+| `city` | 中間市名（日本の政令市 `L8`、中国 `L5` 等） | `"札幌市"`, `"福州市"` |
+| `ward` | 行政区名（日本の政令市 `L8` のみ） | `"中央区"` |
+| `pref_code` | 都道府県コード（日本 2 桁、海外は `ISO3166-2` 等） | `"01"`〜`"47"`, `"TH-10"` |
+| `jis_code` | 日本の 5 桁全国地方公共団体コード | `"01202"`（該当なしは `null`） |
+| `iso3166_1` | ISO 3166-1 国コード | `"JP"`, `"TH"` |
+| `iso3166_2` | ISO 3166-2 コード | `"JP-01"`, `"TH-10"` |
+| `osm_ref` | OSM の生の `ref` タグ | `"012025"` |
+| `wikidata` | Wikidata QID | `"Q1079635"` |
+
+### `pack` 追加プロパティ（表示名解決＋`mgc-build` 互換）
+
+| プロパティ | 内容 | 例（`--lang ja` 時） |
+|---|---|---|
+| `display_country` | 言語解決済みの国名 | `"タイ王国"`, `"日本"` |
+| `display_prefecture` | 言語解決済みの都道府県/州名 | `"バンコク"`, `"東京都"` |
+| `display_name` | 言語解決済みの表示名 | `"Khlong San District"`, `"横浜市中区"` |
+| `N03_007` | `mgc-build` 互換の一意コード | `"13101"`, `"TH:3147280"` |
+| `N03_001` | `mgc-build` 互換の上位ラベル | `"東京都"`, `"タイ王国 / バンコク"` |
+| `N03_004` | `mgc-build` 互換の自治体名 | `"千代田区"`, `"Khlong San District"` |
+
+---
+
+## 仕様・注意点
+
+- **周辺国・地域の除外**: 各 PBF 抽出時に `ISO3166-1` / `ISO3166-2`・`subarea`・空間包含判定を組み合わせ、国境付近に混入する隣国の行政界リレーションを自動除外します。
+- **Geofabrik 境界クリップの自動修復**: 国境沿いで欠損した `way` により開いたリングが発生した場合、端点間ブリッジ（`bridge_open_chains`）で外周リングを修復し、配下の自治体が欠落するのを防ぎます。
+- **単一階層 Admin1 の自動昇格**: 配下に Admin2 を持たない直轄市・島嶼州（例: 韓国・世宗特別自治市、クアラルンプール、ドバイ、カタール、バーレーン、アゼルバイジャン、モルディブ等）は `municipality` にも自動出力し、市区町村レイヤの白抜きを防ぎます。
+- **日本の政令指定都市**: `subarea` リレーションを優先し、未設定の行政区（例: 2024 年再編後の浜松市 3 区）は空間包含判定で自動補完します。行政区以外の `admin_level=8`（南鳥島・井之頭など）は除外されます。
+- **領海・水域について**: OSM の行政界ポリゴンは仕様上、沿岸の領海（日本は 12 海里）および湾内水域を含みます（国土数値情報 N03 は陸地のみ）。写真管理用途では海沿い・埋立地・フェリー上の座標が判定不能になりにくい利点があります。
+- **パレスチナ地域について**: Geofabrik の `israel-and-palestine` PBF には国レベル (`L2`) のパレスチナリレーションが存在しないため、現行の標準プロファイルでは `IL`（イスラエル）のみを抽出します。
+
+---
+
+## ライセンスとデータ帰属
+
+- **本ツールのソースコード**: [MIT License](LICENSE)
+- **出力データ（GeoJSON / パック等）**: 本ツールが処理する OpenStreetMap データは [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/) に基づいています。生成データをアプリやサービスへ組み込む・配布する際は、`© OpenStreetMap contributors` の帰属表記など ODbL の条件に従ってください。
+- **Geofabrik ダウンロード**: Geofabrik サーバーへの配慮として、本ツールは単一ストリーム順次ダウンロード・ファイル間待機（既定 5 秒）・明示的 User-Agent・再開対応（`-C -`）で動作します。大量取得時は `--delay-secs` や `--limit-rate` を適切に設定してください。

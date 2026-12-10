@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OSM 行政界ポリゴン検証ビューア — osm-data-handler</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-2: #273449;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #f59e0b;
+    --danger: #f43f5e;
+    --ok: #34d399;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+    background: var(--bg); color: var(--text); overflow: hidden;
+  }
+  .app { display: flex; height: 100vh; width: 100vw; }
+
+  /* Sidebar */
+  .sidebar {
+    width: 380px; min-width: 320px; max-width: 440px;
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden; z-index: 1000;
+  }
+  .header {
+    padding: 12px 14px; border-bottom: 1px solid var(--border);
+    background: #162033;
+  }
+  .header h1 { margin: 0 0 4px 0; font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .header .meta { font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .badge {
+    font-size: 11px; padding: 2px 7px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+  }
+  .badge b { color: var(--accent); }
+
+  .sidebar-scroll {
+    flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .card h2 {
+    margin: 0 0 8px 0; font-size: 12px; font-weight: 700;
+    color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  .layer-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 0; font-size: 13px;
+  }
+  .layer-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+  .swatch {
+    width: 14px; height: 14px; border-radius: 3px; display: inline-block; flex-shrink: 0;
+  }
+  .row-inline { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; }
+  .row-inline label { color: var(--muted); white-space: nowrap; }
+  input[type="text"], select {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 8px; font-size: 12.5px; outline: none;
+  }
+  input[type="text"]:focus, select:focus { border-color: var(--accent); }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+  button {
+    background: var(--accent); color: #082f49; border: none; border-radius: 6px;
+    padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  button:hover { filter: brightness(1.08); }
+  button.secondary {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); font-weight: 500;
+  }
+  button.secondary:hover { border-color: var(--accent); }
+
+  .tabs { display: flex; gap: 4px; margin-top: 6px; }
+  .tab {
+    flex: 1; text-align: center; padding: 4px 6px; font-size: 11.5px;
+    border-radius: 5px; cursor: pointer; background: var(--bg);
+    border: 1px solid var(--border); color: var(--muted); user-select: none;
+  }
+  .tab.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; font-weight: 700; }
+
+  .results-list {
+    margin-top: 8px; max-height: 200px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .result-item {
+    padding: 6px 8px; border-radius: 6px; background: var(--bg);
+    border: 1px solid transparent; cursor: pointer; font-size: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  }
+  .result-item:hover { border-color: var(--accent); }
+  .result-item .sub { font-size: 11px; color: var(--muted); }
+  .lvl-pill {
+    font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 700; flex-shrink: 0;
+  }
+  .lvl-country { background: #312e81; color: #c7d2fe; }
+  .lvl-prefecture { background: #78350f; color: #fde68a; }
+  .lvl-municipality { background: #064e3b; color: #a7f3d0; }
+
+  .lookup-hits { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+  .hit-card {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 8px; font-size: 12px; cursor: pointer;
+  }
+  .hit-card:hover { border-color: var(--accent); }
+  .hit-card.selected { border-color: var(--accent-2); background: #1e2436; }
+
+  table.props {
+    width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 4px;
+  }
+  table.props td {
+    padding: 3px 4px; border-bottom: 1px solid rgba(148,163,184,0.14); vertical-align: top;
+  }
+  table.props td:first-child { color: var(--muted); width: 38%; font-family: monospace; }
+  table.props td:last-child { word-break: break-all; }
+  table.props a { color: var(--accent); text-decoration: none; }
+  table.props a:hover { text-decoration: underline; }
+
+  /* Map */
+  .map-wrap { flex: 1; position: relative; height: 100%; }
+  #map { width: 100%; height: 100%; background: #0b1220; }
+  .hud {
+    position: absolute; bottom: 12px; left: 12px; z-index: 900;
+    background: rgba(15, 23, 42, 0.88); backdrop-filter: blur(6px);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 10px; font-size: 11.5px; color: var(--text);
+    display: flex; gap: 12px; flex-wrap: wrap; pointer-events: none;
+  }
+  .hud span b { color: var(--accent); font-family: monospace; }
+  .loading-pill {
+    position: absolute; top: 12px; right: 12px; z-index: 900;
+    background: rgba(12, 74, 110, 0.92); border: 1px solid var(--accent);
+    color: #e0f2fe; border-radius: 999px; padding: 4px 12px; font-size: 12px;
+    display: none;
+  }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+  .warn-text { color: #fbbf24; font-size: 11px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="header">
+      <h1>OSM 行政界ポリゴン検証ビューア</h1>
+      <div class="meta" id="metaFile">読み込み中...</div>
+      <div class="badges" id="metaBadges"></div>
+    </div>
+
+    <div class="sidebar-scroll">
+      <!-- Layers & Display -->
+      <div class="card">
+        <h2>レイヤー &amp; 表示設定 <button class="secondary" id="btnResetView" style="padding:2px 7px;font-size:11px;">全国表示</button></h2>
+        <div class="layer-row">
+          <label><input type="checkbox" id="chkCountry" checked /> <span class="swatch" style="background:rgba(99,102,241,0.2);border:2px dashed #818cf8;"></span> 国 (L2: country)</label>
+          <span class="sub" id="cntCountry">-</span>
+        </div>
+        <div class="layer-row">
+          <label><input type="checkbox" id="chkPref" checked /> <span class="swatch" style="background:rgba(245,158,11,0.12);border:2px solid #f59e0b;"></span> 都道府県 (L4: prefecture)</label>
+          <span class="sub" id="cntPref">-</span>
+        </div>
+        <div class="layer-row">
+          <label><input type="checkbox" id="chkMuni" checked /> <span class="swatch" style="background:rgba(16,185,129,0.35);border:1.5px solid #34d399;"></span> 市区町村 (L7/L8: municipality)</label>
+          <span class="sub" id="cntMuni">-</span>
+        </div>
+
+        <div class="row-inline">
+          <label for="rngOpacity">塗り透過度</label>
+          <input type="range" id="rngOpacity" min="0" max="80" value="32" />
+          <span id="lblOpacity" style="width:32px;text-align:right;">32%</span>
+        </div>
+
+        <div class="row-inline">
+          <label for="selBasemap">背景地図</label>
+          <select id="selBasemap">
+            <option value="gsi_pale" selected>地理院 淡色地図</option>
+            <option value="gsi_std">地理院 標準地図</option>
+            <option value="gsi_photo">地理院 航空写真</option>
+            <option value="osm">OpenStreetMap</option>
+            <option value="none">背景なし（ポリゴンのみ）</option>
+          </select>
+        </div>
+
+        <div class="layer-row" style="margin-top:4px;">
+          <label title="ズーム倍率に応じた表示間引きを無効化し、GeoJSON内の全頂点をそのまま描画します">
+            <input type="checkbox" id="chkRawMode" /> フル解像度描画（間引きなし）
+          </label>
+        </div>
+        <div class="layer-row">
+          <label title="選択中のポリゴンの外周/穴（内周）リングの生頂点をドット表示します">
+            <input type="checkbox" id="chkShowVertices" /> 選択ポリゴンの生頂点を表示
+          </label>
+        </div>
+        <div class="hint">※ 選択中ポリゴンは常にフル解像度で強調表示されます（外周: 水色 / 穴・飛び地: マゼンタ破線）。</div>
+      </div>
+
+      <!-- Simplification Simulator -->
+      <div class="card">
+        <h2>簡略化シミュレーター (mgc.bin サイズ試算)</h2>
+        <div class="row-inline" style="margin-top:0;">
+          <label style="width:42px;">国</label>
+          <input type="text" id="numTolCountry" value="200" style="width:58px;text-align:right;" />
+          <label style="width:28px;">県</label>
+          <input type="text" id="numTolPref" value="100" style="width:58px;text-align:right;" />
+          <label style="width:48px;">市区町村</label>
+          <input type="text" id="numTolMuni" value="50" style="width:58px;text-align:right;" />
+          <span style="font-size:11px;color:var(--muted);">m</span>
+        </div>
+        <div class="tabs" id="simPresets" style="margin-top:6px;">
+          <div class="tab active" data-c="200" data-p="100" data-m="50">200/100/50</div>
+          <div class="tab" data-c="25" data-p="25" data-m="25">一律25m</div>
+          <div class="tab" data-c="50" data-p="50" data-m="50">一律50m</div>
+          <div class="tab" data-c="100" data-p="100" data-m="100">一律100m</div>
+          <div class="tab" data-c="500" data-p="500" data-m="500">一律500m</div>
+        </div>
+        <div class="row-inline">
+          <label for="selSimQuant">量子化</label>
+          <select id="selSimQuant">
+            <option value="10000" selected>1e-4度 ≈ 11m (mgc既定)</option>
+            <option value="100000">1e-5度 ≈ 1.1m</option>
+            <option value="2000">5e-4度 ≈ 55m</option>
+            <option value="1000">1e-3度 ≈ 111m</option>
+            <option value="0">なし (1e-7度 生座標)</option>
+          </select>
+        </div>
+        <div class="row-inline">
+          <label for="numMinExtent">離島除外(m未満)</label>
+          <input type="text" id="numMinExtent" value="0" style="width:76px;text-align:right;" />
+          <button id="btnRunSim" style="flex:1;">サイズ試算</button>
+        </div>
+        <div class="layer-row" style="margin-top:4px;">
+          <label title="元のポリゴンの上に、共有境界保持で簡略化したポリゴンを蛍光黄で重ね描きします">
+            <input type="checkbox" id="chkSimOverlay" /> 地図上に簡略化ポリゴンを重ねて比較
+          </label>
+        </div>
+        <div id="simStatus" class="hint"></div>
+        <div id="simTableWrap" style="margin-top:6px;overflow-x:auto;"></div>
+      </div>
+
+      <!-- Coordinate Lookup -->
+      <div class="card">
+        <h2>座標クリック / 逆ジオコーディング検証</h2>
+        <div class="row-inline" style="margin-top:0;">
+          <input type="text" id="txtCoord" placeholder="緯度, 経度 (例: 35.6812, 139.7671)" />
+          <button id="btnCoord">判定</button>
+        </div>
+        <div class="hint">地図上の任意の地点をクリックすると、フル解像度ポリゴンで 3 階層すべてを即時判定します。</div>
+        <div id="lookupStatus" class="hint" style="margin-top:6px;"></div>
+        <div id="lookupHits" class="lookup-hits"></div>
+      </div>
+
+      <!-- Search -->
+      <div class="card">
+        <h2>地名・コード・OSM ID 検索</h2>
+        <div class="row-inline" style="margin-top:0;">
+          <input type="text" id="txtSearch" placeholder="例: 浜松市 / 中央区 / 米原市 / 14104 / 北海道" />
+          <button class="secondary" id="btnClearSearch">クリア</button>
+        </div>
+        <div class="tabs" id="searchTabs">
+          <div class="tab active" data-level="all">すべて</div>
+          <div class="tab" data-level="country">国</div>
+          <div class="tab" data-level="prefecture">都道府県</div>
+          <div class="tab" data-level="municipality">市区町村</div>
+        </div>
+        <div id="searchMeta" class="hint"></div>
+        <div id="searchResults" class="results-list"></div>
+      </div>
+
+      <!-- Selected Feature Inspector -->
+      <div class="card" id="inspectorCard" style="display:none;">
+        <h2>
+          選択ポリゴン詳細
+          <span style="display:flex;gap:4px;">
+            <button class="secondary" id="btnZoomSelected" style="padding:2px 7px;font-size:11px;">ズーム</button>
+            <button class="secondary" id="btnClearSelected" style="padding:2px 7px;font-size:11px;">解除</button>
+          </span>
+        </h2>
+        <div id="inspectorTitle" style="font-size:14px;font-weight:700;margin-bottom:4px;"></div>
+        <div id="inspectorGeomStats" class="hint" style="margin-bottom:6px;"></div>
+        <table class="props" id="inspectorTable"></table>
+      </div>
+    </div>
+  </aside>
+
+  <main class="map-wrap">
+    <div id="map"></div>
+    <div class="loading-pill" id="loadingPill">読み込み中...</div>
+    <div class="hud">
+      <span>Zoom: <b id="hudZoom">-</b></span>
+      <span>座標: <b id="hudCursor">-, -</b></span>
+      <span>表示: <b id="hudFeats">-</b> 件</span>
+      <span>頂点: <b id="hudVerts">-</b></span>
+      <span>応答: <b id="hudMs">-</b></span>
+    </div>
+  </main>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+  const map = L.map('map', {
+    preferCanvas: true,
+    center: [36.2, 138.2],
+    zoom: 6,
+    minZoom: 3,
+    maxZoom: 18,
+  });
+
+  const basemaps = {
+    gsi_pale: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
+      attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+      maxZoom: 18
+    }),
+    gsi_std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+      attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+      maxZoom: 18
+    }),
+    gsi_photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', {
+      attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル(写真)</a>',
+      maxZoom: 18
+    }),
+    osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }),
+    none: null
+  };
+  let activeBasemap = basemaps.gsi_pale;
+  activeBasemap.addTo(map);
+
+  const canvasRenderer = L.canvas({ padding: 0.4 });
+  const highlightRenderer = L.canvas({ padding: 0.4 });
+
+  let layerGroup = L.layerGroup().addTo(map);
+  let simOverlayGroup = L.layerGroup().addTo(map);
+  let highlightGroup = L.layerGroup().addTo(map);
+  let vertexGroup = L.layerGroup().addTo(map);
+  let pinMarker = null;
+
+  let selectedFeature = null;
+  let searchLevel = 'all';
+  let fetchAbort = null;
+  let fetchTimer = null;
+  let japanBounds = [[20.0, 122.0], [46.0, 154.0]];
+
+  // Distinct deterministic palette for municipalities
+  const palette = [
+    '#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899',
+    '#f97316', '#eab308', '#84cc16', '#14b8a6', '#6366f1',
+    '#a855f7', '#ef4444', '#22c55e', '#0ea5e9', '#d946ef', '#f59e0b'
+  ];
+  function colorForFeature(props) {
+    const id = Number(props.osm_id || 0);
+    const h = Math.abs((id * 2654435761) >>> 0);
+    return palette[h % palette.length];
+  }
+
+  function getOpacity() {
+    return Number(document.getElementById('rngOpacity').value) / 100;
+  }
+
+  function getEnabledLevels() {
+    const lvls = [];
+    if (document.getElementById('chkCountry').checked) lvls.push('country');
+    if (document.getElementById('chkPref').checked) lvls.push('prefecture');
+    if (document.getElementById('chkMuni').checked) lvls.push('municipality');
+    return lvls;
+  }
+
+  function styleForFeature(feat) {
+    const p = feat.properties;
+    const op = getOpacity();
+    if (p.level === 'country') {
+      return {
+        renderer: canvasRenderer,
+        color: '#818cf8',
+        weight: 2.2,
+        dashArray: '6 4',
+        fillColor: '#6366f1',
+        fillOpacity: Math.min(op * 0.25, 0.12),
+      };
+    }
+    if (p.level === 'prefecture') {
+      return {
+        renderer: canvasRenderer,
+        color: '#f59e0b',
+        weight: 2.0,
+        fillColor: '#f59e0b',
+        fillOpacity: Math.min(op * 0.3, 0.14),
+      };
+    }
+    const c = colorForFeature(p);
+    return {
+      renderer: canvasRenderer,
+      color: '#e2e8f0',
+      weight: map.getZoom() >= 10 ? 1.2 : 0.7,
+      opacity: 0.75,
+      fillColor: c,
+      fillOpacity: op,
+    };
+  }
+
+  function levelBadgeHtml(level, adminLevel) {
+    const cls = level === 'country' ? 'lvl-country' : level === 'prefecture' ? 'lvl-prefecture' : 'lvl-municipality';
+    const label = level === 'country' ? '国' : level === 'prefecture' ? '都道府県' : '市区町村';
+    return `<span class="lvl-pill ${cls}">${label} L${adminLevel}</span>`;
+  }
+
+  // Compute simplification tolerance in degrees (~1.2 screen pixels)
+  function calcToleranceDeg() {
+    if (document.getElementById('chkRawMode').checked) return 0;
+    const z = map.getZoom();
+    if (z >= 14) return 0; // Full resolution automatically when zoomed in closely
+    // degrees per pixel at equator ≈ 360 / (256 * 2^z)
+    const degPerPx = 360 / (256 * Math.pow(2, z));
+    return degPerPx * 1.2;
+  }
+
+  async function loadViewportFeatures() {
+    const levels = getEnabledLevels();
+    if (levels.length === 0) {
+      layerGroup.clearLayers();
+      document.getElementById('hudFeats').textContent = '0';
+      document.getElementById('hudVerts').textContent = '0';
+      return;
+    }
+    if (fetchAbort) fetchAbort.abort();
+    fetchAbort = new AbortController();
+
+    const b = map.getBounds().pad(0.15);
+    const bbox = [
+      b.getWest().toFixed(5),
+      b.getSouth().toFixed(5),
+      b.getEast().toFixed(5),
+      b.getNorth().toFixed(5),
+    ].join(',');
+    const tol = calcToleranceDeg();
+    const raw = document.getElementById('chkRawMode').checked ? '1' : '0';
+
+    const pill = document.getElementById('loadingPill');
+    pill.style.display = 'block';
+    const t0 = performance.now();
+
+    try {
+      const url = `/api/features?bbox=${encodeURIComponent(bbox)}&levels=${encodeURIComponent(levels.join(','))}&tol=${tol.toFixed(7)}&raw=${raw}`;
+      const res = await fetch(url, { signal: fetchAbort.signal });
+      const featCount = res.headers.get('X-Feature-Count') || '?';
+      const vertCount = Number(res.headers.get('X-Vertex-Count') || 0);
+      const rawVertCount = Number(res.headers.get('X-Raw-Vertex-Count') || 0);
+      const serverMs = res.headers.get('X-Server-Ms') || '?';
+      const geojson = await res.json();
+
+      layerGroup.clearLayers();
+      // Draw country -> prefecture -> municipality in z-order (municipalities on top for hover/color, prefecture borders on top)
+      const byLvl = { country: [], municipality: [], prefecture: [] };
+      for (const f of geojson.features) {
+        if (byLvl[f.properties.level]) byLvl[f.properties.level].push(f);
+      }
+
+      for (const lvl of ['country', 'municipality', 'prefecture']) {
+        if (byLvl[lvl].length === 0) continue;
+        L.geoJSON({ type: 'FeatureCollection', features: byLvl[lvl] }, {
+          style: styleForFeature,
+          interactive: lvl === 'municipality' || (lvl === 'prefecture' && !levels.includes('municipality')) || (lvl === 'country' && levels.length === 1),
+          onEachFeature: (feature, layer) => {
+            const p = feature.properties;
+            const title = p.prefecture && p.level === 'municipality' ? `${p.prefecture} ${p.name}` : p.name;
+            layer.bindTooltip(`${title} (L${p.admin_level})`, { sticky: true, direction: 'top', opacity: 0.92 });
+          }
+        }).addTo(layerGroup);
+      }
+
+      const totalMs = (performance.now() - t0).toFixed(0);
+      document.getElementById('hudZoom').textContent = map.getZoom();
+      document.getElementById('hudFeats').textContent = Number(featCount).toLocaleString();
+      document.getElementById('hudVerts').textContent =
+        tol === 0
+          ? `${vertCount.toLocaleString()} (生)`
+          : `${vertCount.toLocaleString()} / 元 ${rawVertCount.toLocaleString()}`;
+      document.getElementById('hudMs').textContent = `${totalMs}ms (server ${serverMs}ms)`;
+    } catch (e) {
+      if (e.name !== 'AbortError') console.error(e);
+    } finally {
+      pill.style.display = 'none';
+    }
+  }
+
+  function scheduleLoad() {
+    if (fetchTimer) clearTimeout(fetchTimer);
+    fetchTimer = setTimeout(loadViewportFeatures, 90);
+  }
+
+  // Highlight a single feature at 100% raw full resolution
+  async function selectFeatureById(osmId, zoomTo = false) {
+    const res = await fetch(`/api/feature?id=${encodeURIComponent(osmId)}`);
+    if (!res.ok) return;
+    const feat = await res.json();
+    selectedFeature = feat;
+    renderHighlight();
+    renderInspector(feat);
+    if (zoomTo && feat.bbox) {
+      const [minLat, minLon, maxLat, maxLon] = feat.bbox;
+      map.fitBounds([[minLat, minLon], [maxLat, maxLon]], { padding: [36, 36], maxZoom: 14 });
+    }
+  }
+
+  function renderHighlight() {
+    highlightGroup.clearLayers();
+    vertexGroup.clearLayers();
+    if (!selectedFeature) return;
+
+    const geom = selectedFeature.geometry;
+    const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+
+    // Draw outer rings in bright cyan, inner (hole) rings in bright magenta dashed
+    for (const poly of polys) {
+      if (poly.length === 0) continue;
+      const outerLatLngs = poly[0].map(([lon, lat]) => [lat, lon]);
+      L.polygon(outerLatLngs, {
+        renderer: highlightRenderer,
+        color: '#38bdf8',
+        weight: 3,
+        fillColor: '#38bdf8',
+        fillOpacity: 0.16,
+        interactive: false,
+      }).addTo(highlightGroup);
+
+      for (let hi = 1; hi < poly.length; hi++) {
+        const holeLatLngs = poly[hi].map(([lon, lat]) => [lat, lon]);
+        L.polygon(holeLatLngs, {
+          renderer: highlightRenderer,
+          color: '#f43f5e',
+          weight: 2.4,
+          dashArray: '5 4',
+          fillColor: '#f43f5e',
+          fillOpacity: 0.2,
+          interactive: false,
+        }).addTo(highlightGroup);
+      }
+    }
+
+    // Optional raw vertex dots
+    if (document.getElementById('chkShowVertices').checked) {
+      const maxDots = 15000;
+      let drawn = 0;
+      const vb = map.getBounds().pad(0.05);
+      for (const poly of polys) {
+        for (let ri = 0; ri < poly.length; ri++) {
+          const col = ri === 0 ? '#38bdf8' : '#f43f5e';
+          for (const [lon, lat] of poly[ri]) {
+            if (!vb.contains([lat, lon])) continue;
+            if (drawn >= maxDots) break;
+            L.circleMarker([lat, lon], {
+              renderer: highlightRenderer,
+              radius: 2.5,
+              color: col,
+              fillColor: '#ffffff',
+              fillOpacity: 0.9,
+              weight: 1.2,
+              interactive: false,
+            }).addTo(vertexGroup);
+            drawn++;
+          }
+        }
+      }
+    }
+  }
+
+  function renderInspector(feat) {
+    const card = document.getElementById('inspectorCard');
+    card.style.display = 'block';
+    const p = feat.properties;
+    const st = feat.stats;
+    const fullTitle = p.prefecture && p.level === 'municipality' ? `${p.prefecture} ${p.name}` : p.name;
+    document.getElementById('inspectorTitle').innerHTML = `${escapeHtml(fullTitle)} ${levelBadgeHtml(p.level, p.admin_level)}`;
+    document.getElementById('inspectorGeomStats').textContent =
+      `ポリゴン: ${st.poly_count} / 穴(内周リング): ${st.hole_count} / 生頂点数: ${st.vertex_count.toLocaleString()}`;
+
+    const rows = [
+      ['osm_id', `<a href="https://www.openstreetmap.org/relation/${p.osm_id}" target="_blank">${p.osm_id} ↗</a>`],
+      ['level', escapeHtml(p.level)],
+      ['admin_level', escapeHtml(String(p.admin_level))],
+      ['name', escapeHtml(p.name)],
+      ['name_ja', escapeHtml(p.name_ja ?? '-')],
+      ['name_en', escapeHtml(p.name_en ?? '-')],
+      ['country', escapeHtml(p.country ?? '-')],
+      ['prefecture', escapeHtml(p.prefecture ?? '-')],
+      ['city', escapeHtml(p.city ?? '-')],
+      ['ward', escapeHtml(p.ward ?? '-')],
+      ['pref_code', escapeHtml(p.pref_code ?? '-')],
+      ['jis_code', escapeHtml(p.jis_code ?? '-')],
+      ['iso3166_2', escapeHtml(p.iso3166_2 ?? '-')],
+      ['osm_ref', escapeHtml(p.osm_ref ?? '-')],
+      ['wikidata', p.wikidata ? `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(p.wikidata)}" target="_blank">${escapeHtml(p.wikidata)} ↗</a>` : '-'],
+    ];
+    document.getElementById('inspectorTable').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  }
+
+  async function doLookup(lat, lon, panTo = false) {
+    if (pinMarker) map.removeLayer(pinMarker);
+    pinMarker = L.circleMarker([lat, lon], {
+      radius: 6, color: '#ffffff', weight: 2, fillColor: '#f43f5e', fillOpacity: 1
+    }).addTo(map);
+    if (panTo) map.setView([lat, lon], Math.max(map.getZoom(), 11));
+
+    document.getElementById('txtCoord').value = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+    const statusEl = document.getElementById('lookupStatus');
+    const hitsEl = document.getElementById('lookupHits');
+    statusEl.textContent = '判定中...';
+
+    const res = await fetch(`/api/lookup?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+    const data = await res.json();
+    statusEl.textContent = `座標 (${lat.toFixed(5)}, ${lon.toFixed(5)}) — ${data.matches.length} 件一致 (${data.elapsed_ms.toFixed(2)} ms)`;
+
+    if (data.matches.length === 0) {
+      hitsEl.innerHTML = '<div class="hint">該当ポリゴンなし（領海外・国外）</div>';
+      return;
+    }
+
+    hitsEl.innerHTML = data.matches.map((m) => {
+      const p = m.properties;
+      const title = p.prefecture && p.level === 'municipality' ? `${p.prefecture} ${p.name}` : p.name;
+      return `<div class="hit-card" data-osm-id="${p.osm_id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${escapeHtml(title)}</b>
+          ${levelBadgeHtml(p.level, p.admin_level)}
+        </div>
+        <div class="sub">osm_id=${p.osm_id} / jis=${p.jis_code ?? '-'} / ポリゴン=${m.poly_count} (穴:${m.hole_count}) / 頂点=${m.vertex_count.toLocaleString()}</div>
+      </div>`;
+    }).join('');
+
+    for (const el of hitsEl.querySelectorAll('.hit-card')) {
+      el.addEventListener('click', () => {
+        selectFeatureById(Number(el.dataset.osmId), false);
+      });
+    }
+
+    // Automatically highlight the finest matched level (usually municipality)
+    const finest = data.matches[data.matches.length - 1];
+    selectFeatureById(finest.properties.osm_id, false);
+  }
+
+  let searchTimer = null;
+  async function runSearch() {
+    const q = document.getElementById('txtSearch').value.trim();
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&level=${encodeURIComponent(searchLevel)}&limit=60`);
+    const data = await res.json();
+    document.getElementById('searchMeta').textContent = `ヒット: ${data.total.toLocaleString()} 件（上位 ${data.items.length} 件表示）`;
+    const list = document.getElementById('searchResults');
+    list.innerHTML = data.items.map((m) => {
+      const p = m.properties;
+      const title = p.prefecture && p.level === 'municipality' ? `${p.prefecture} ${p.name}` : p.name;
+      return `<div class="result-item" data-osm-id="${p.osm_id}">
+        <div>
+          <div>${escapeHtml(title)}</div>
+          <div class="sub">id:${p.osm_id} ${p.jis_code ? 'JIS:' + p.jis_code : ''} / 頂点:${m.vertex_count.toLocaleString()}</div>
+        </div>
+        ${levelBadgeHtml(p.level, p.admin_level)}
+      </div>`;
+    }).join('');
+    for (const el of list.querySelectorAll('.result-item')) {
+      el.addEventListener('click', () => {
+        selectFeatureById(Number(el.dataset.osmId), true);
+      });
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  }
+
+  function fmtBytes(b) {
+    if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + ' MiB';
+    if (b >= 1024) return (b / 1024).toFixed(1) + ' KiB';
+    return b + ' B';
+  }
+
+  function getSimParams() {
+    const c = Math.max(0, Number(document.getElementById('numTolCountry').value) || 0);
+    const p = Math.max(0, Number(document.getElementById('numTolPref').value) || 0);
+    const m = Math.max(0, Number(document.getElementById('numTolMuni').value) || 0);
+    const quant = Math.max(0, Number(document.getElementById('selSimQuant').value) || 0);
+    const minExt = Math.max(0, Number(document.getElementById('numMinExtent').value) || 0);
+    const q = `country_tol=${c}&prefecture_tol=${p}&municipality_tol=${m}&tol_m=${m}&quant=${quant}&min_extent_m=${minExt}`;
+    return { c, p, m, quant, minExt, q };
+  }
+
+  let simOverlayAbort = null;
+  async function loadSimOverlay() {
+    if (!document.getElementById('chkSimOverlay').checked) {
+      simOverlayGroup.clearLayers();
+      return;
+    }
+    const levels = getEnabledLevels();
+    if (levels.length === 0) {
+      simOverlayGroup.clearLayers();
+      return;
+    }
+    if (simOverlayAbort) simOverlayAbort.abort();
+    simOverlayAbort = new AbortController();
+
+    const { q } = getSimParams();
+    const b = map.getBounds().pad(0.15);
+    const bbox = [b.getWest().toFixed(5), b.getSouth().toFixed(5), b.getEast().toFixed(5), b.getNorth().toFixed(5)].join(',');
+    try {
+      const url = `/api/sim-features?bbox=${encodeURIComponent(bbox)}&levels=${encodeURIComponent(levels.join(','))}&${q}`;
+      const res = await fetch(url, { signal: simOverlayAbort.signal });
+      const geojson = await res.json();
+      simOverlayGroup.clearLayers();
+      L.geoJSON(geojson, {
+        interactive: false,
+        style: (feat) => {
+          const lvl = feat.properties.level;
+          return {
+            renderer: highlightRenderer,
+            color: lvl === 'country' ? '#c084fc' : lvl === 'prefecture' ? '#fb923c' : '#facc15',
+            weight: lvl === 'municipality' ? 2.0 : 2.5,
+            fill: false,
+            opacity: 0.95,
+          };
+        }
+      }).addTo(simOverlayGroup);
+    } catch (e) {
+      if (e.name !== 'AbortError') console.error(e);
+    }
+  }
+
+  async function runSimulation() {
+    const { c, p, m, q } = getSimParams();
+    const statusEl = document.getElementById('simStatus');
+    const wrapEl = document.getElementById('simTableWrap');
+    statusEl.textContent = `計算中 (国=${c}m / 県=${p}m / 市=${m}m)...`;
+    try {
+      const url = `/api/sim?${q}`;
+      const res = await fetch(url);
+      const rep = await res.json();
+      statusEl.textContent = `完了 (${rep.elapsed_ms.toFixed(0)}ms) — 共有境界保持 DP (${rep.label}m)`;
+
+      const lvlLabel = (s) => {
+        if (s.level === 'total') return '合計';
+        const nm = s.level === 'country' ? '国' : s.level === 'prefecture' ? '都道府県' : '市区町村';
+        return `${nm} <span style="color:var(--muted);font-size:10px;">(${s.tol_m}m)</span>`;
+      };
+      const rows = [...rep.by_level, rep.total];
+      wrapEl.innerHTML = `
+        <table class="props" style="font-size:11px;">
+          <tr style="color:var(--muted);font-weight:700;">
+            <td>階層</td>
+            <td style="text-align:right;">頂点(削減)</td>
+            <td style="text-align:right;">GeoJSON(.gz)</td>
+            <td style="text-align:right;">mgcポリ(.gz)</td>
+          </tr>
+          ${rows.map((s) => `
+            <tr style="${s.level === 'total' ? 'font-weight:700;background:rgba(56,189,248,0.08);' : ''}">
+              <td>${lvlLabel(s)}${s.dropped_polys > 0 ? `<br><span style="color:#fbbf24;font-size:10px;">離島-${s.dropped_polys}${s.zero_features > 0 ? ` / 消滅${s.zero_features}!` : ''}</span>` : ''}</td>
+              <td style="text-align:right;font-family:monospace;">${s.vertices.toLocaleString()}<br><span style="color:var(--ok);">-${s.reduction_pct.toFixed(1)}%</span></td>
+              <td style="text-align:right;font-family:monospace;">${fmtBytes(s.geojson_bytes)}<br><span style="color:var(--muted);">(${fmtBytes(s.geojson_gz_bytes)})</span></td>
+              <td style="text-align:right;font-family:monospace;">${fmtBytes(s.mgc_poly_bytes)}<br><span style="color:var(--accent);">(${fmtBytes(s.mgc_poly_gz_bytes)})</span></td>
+            </tr>
+          `).join('')}
+        </table>
+      `;
+      if (document.getElementById('chkSimOverlay').checked) {
+        loadSimOverlay();
+      }
+    } catch (e) {
+      statusEl.textContent = 'シミュレーションに失敗しました: ' + e;
+    }
+  }
+
+  // Events
+  map.on('moveend zoomend', () => {
+    scheduleLoad();
+    if (document.getElementById('chkSimOverlay').checked) {
+      loadSimOverlay();
+    }
+    if (document.getElementById('chkShowVertices').checked && selectedFeature) {
+      renderHighlight();
+    }
+  });
+  map.on('mousemove', (e) => {
+    document.getElementById('hudCursor').textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+  });
+  map.on('click', (e) => {
+    doLookup(e.latlng.lat, e.latlng.lng, false);
+  });
+
+  for (const id of ['chkCountry', 'chkPref', 'chkMuni', 'chkRawMode']) {
+    document.getElementById(id).addEventListener('change', () => {
+      scheduleLoad();
+      if (document.getElementById('chkSimOverlay').checked) loadSimOverlay();
+    });
+  }
+  for (const id of ['numTolCountry', 'numTolPref', 'numTolMuni', 'numMinExtent']) {
+    document.getElementById(id).addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runSimulation();
+    });
+  }
+  for (const t of document.querySelectorAll('#simPresets .tab')) {
+    t.addEventListener('click', () => {
+      document.querySelectorAll('#simPresets .tab').forEach((x) => x.classList.remove('active'));
+      t.classList.add('active');
+      document.getElementById('numTolCountry').value = t.dataset.c;
+      document.getElementById('numTolPref').value = t.dataset.p;
+      document.getElementById('numTolMuni').value = t.dataset.m;
+      runSimulation();
+    });
+  }
+  document.getElementById('selSimQuant').addEventListener('change', runSimulation);
+  document.getElementById('btnRunSim').addEventListener('click', runSimulation);
+  document.getElementById('chkSimOverlay').addEventListener('change', () => {
+    if (document.getElementById('chkSimOverlay').checked) {
+      runSimulation();
+    } else {
+      simOverlayGroup.clearLayers();
+    }
+  });
+  document.getElementById('chkShowVertices').addEventListener('change', renderHighlight);
+  document.getElementById('rngOpacity').addEventListener('input', (e) => {
+    document.getElementById('lblOpacity').textContent = `${e.target.value}%`;
+    scheduleLoad();
+  });
+  document.getElementById('selBasemap').addEventListener('change', (e) => {
+    if (activeBasemap) map.removeLayer(activeBasemap);
+    activeBasemap = basemaps[e.target.value];
+    if (activeBasemap) activeBasemap.addTo(map);
+  });
+  document.getElementById('btnResetView').addEventListener('click', () => {
+    map.fitBounds(japanBounds, { padding: [20, 20] });
+  });
+  document.getElementById('btnCoord').addEventListener('click', () => {
+    const raw = document.getElementById('txtCoord').value.trim();
+    const parts = raw.split(/[\s,、]+/).map(Number).filter((n) => !Number.isNaN(n));
+    if (parts.length >= 2) doLookup(parts[0], parts[1], true);
+  });
+  document.getElementById('txtCoord').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('btnCoord').click();
+  });
+
+  document.getElementById('txtSearch').addEventListener('input', () => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 140);
+  });
+  document.getElementById('btnClearSearch').addEventListener('click', () => {
+    document.getElementById('txtSearch').value = '';
+    runSearch();
+  });
+  for (const tab of document.querySelectorAll('#searchTabs .tab')) {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('#searchTabs .tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      searchLevel = tab.dataset.level;
+      runSearch();
+    });
+  }
+  document.getElementById('btnZoomSelected').addEventListener('click', () => {
+    if (selectedFeature && selectedFeature.bbox) {
+      const [minLat, minLon, maxLat, maxLon] = selectedFeature.bbox;
+      map.fitBounds([[minLat, minLon], [maxLat, maxLon]], { padding: [36, 36], maxZoom: 14 });
+    }
+  });
+  document.getElementById('btnClearSelected').addEventListener('click', () => {
+    selectedFeature = null;
+    highlightGroup.clearLayers();
+    vertexGroup.clearLayers();
+    document.getElementById('inspectorCard').style.display = 'none';
+  });
+
+  // Init
+  async function init() {
+    const res = await fetch('/api/meta');
+    const meta = await res.json();
+    document.getElementById('metaFile').textContent =
+      `${meta.file} — ${meta.total_polygons.toLocaleString()} ポリゴン / ${meta.total_vertices.toLocaleString()} 頂点`;
+    document.getElementById('metaBadges').innerHTML = `
+      <span class="badge">国 <b>${meta.counts.country}</b></span>
+      <span class="badge">都道府県 <b>${meta.counts.prefecture}</b></span>
+      <span class="badge">市区町村 <b>${meta.counts.municipality.toLocaleString()}</b></span>
+    `;
+    document.getElementById('cntCountry').textContent = `${meta.counts.country}`;
+    document.getElementById('cntPref').textContent = `${meta.counts.prefecture}`;
+    document.getElementById('cntMuni').textContent = `${meta.counts.municipality.toLocaleString()}`;
+    if (meta.bounds && meta.bounds.length === 4) {
+      // Focus mainland Japan nicely on startup; "全国表示" shows full extent including Ogasawara
+      japanBounds = [[meta.bounds[0], meta.bounds[1]], [meta.bounds[2], meta.bounds[3]]];
+    }
+    loadViewportFeatures();
+    runSearch();
+  }
+  init();
+})();
+</script>
+</body>
+</html>
