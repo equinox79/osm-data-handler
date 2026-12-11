@@ -120,15 +120,28 @@ pub fn scan_admin_relations(pbf_path: &Path) -> Result<Pass1Result> {
     })
 }
 
-/// Pass 2: Decode only way-bearing blobs in parallel and collect node-ID sequences for needed ways.
+pub struct CollectedWays {
+    pub ways: FxHashMap<i64, Vec<i64>>,
+    pub maritime_ways: FxHashSet<i64>,
+    pub disputed_ways: FxHashSet<i64>,
+}
+
+struct WayRecord {
+    id: i64,
+    refs: Vec<i64>,
+    is_maritime: bool,
+    is_disputed: bool,
+}
+
+/// Pass 2: Decode only way-bearing blobs in parallel and collect node-ID sequences + maritime/disputed flags for needed ways.
 pub fn collect_ways(
     pbf_path: &Path,
     way_blob_indices: &FxHashSet<usize>,
     needed_way_ids: &FxHashSet<i64>,
-) -> Result<FxHashMap<i64, Vec<i64>>> {
+) -> Result<CollectedWays> {
     let reader = BlobReader::from_path(pbf_path)?;
 
-    let chunks: Vec<Vec<(i64, Vec<i64>)>> = reader
+    let chunks: Vec<Vec<WayRecord>> = reader
         .enumerate()
         .filter(|(idx, _)| way_blob_indices.contains(idx))
         .par_bridge()
@@ -143,7 +156,27 @@ pub fn collect_ways(
                     let wid = way.id();
                     if needed_way_ids.contains(&wid) {
                         let refs: Vec<i64> = way.refs().collect();
-                        found.push((wid, refs));
+                        let mut is_maritime = false;
+                        let mut is_disputed = false;
+                        for (k, v) in way.tags() {
+                            if (k == "maritime" && v == "yes")
+                                || (k == "border_type"
+                                    && matches!(v, "territorial" | "baseline" | "maritime"))
+                            {
+                                is_maritime = true;
+                            } else if (k == "disputed" && v == "yes")
+                                || (k == "border_type" && v == "disputed")
+                                || k == "disputed_by"
+                            {
+                                is_disputed = true;
+                            }
+                        }
+                        found.push(WayRecord {
+                            id: wid,
+                            refs,
+                            is_maritime,
+                            is_disputed,
+                        });
                     }
                 }
             }
@@ -155,13 +188,25 @@ pub fn collect_ways(
         })
         .collect();
 
-    let mut map = FxHashMap::with_capacity_and_hasher(needed_way_ids.len(), Default::default());
+    let mut ways = FxHashMap::with_capacity_and_hasher(needed_way_ids.len(), Default::default());
+    let mut maritime_ways = FxHashSet::default();
+    let mut disputed_ways = FxHashSet::default();
     for chunk in chunks {
-        for (wid, refs) in chunk {
-            map.insert(wid, refs);
+        for rec in chunk {
+            ways.insert(rec.id, rec.refs);
+            if rec.is_maritime {
+                maritime_ways.insert(rec.id);
+            }
+            if rec.is_disputed {
+                disputed_ways.insert(rec.id);
+            }
         }
     }
-    Ok(map)
+    Ok(CollectedWays {
+        ways,
+        maritime_ways,
+        disputed_ways,
+    })
 }
 
 /// Pass 3: Decode only node-bearing blobs in parallel and collect (lon, lat) for needed nodes.

@@ -6,11 +6,11 @@ use crate::simplify::{
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::Serialize;
-use serde_json::{Map, Value};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -18,6 +18,7 @@ const Q: f64 = 10_000.0;
 const HEADER_LEN: usize = 80;
 const NONE_CELL: u32 = u32::MAX;
 const BOUNDARY_BIT: u32 = 0x8000_0000;
+const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum DisplayLang {
@@ -30,13 +31,34 @@ pub enum DisplayLang {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PackSchema {
+    /// Neutral mgc input schema v1 (external `mgc` header, `names`/`parents`/`source_id`/`flags`, full-resolution by default)
+    MgcV1,
+    /// Legacy flat GeoJSON schema (simplified by default)
+    Legacy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum PackLevel {
-    /// Admin2 (`municipality`) features only — each carries resolved country & prefecture (matches mgc.bin design)
+    /// Admin2 (`municipality`) features only — each carries resolved country & admin1 parents
     Municipality,
     /// Admin1 (`prefecture`) features + `country` fallback for single-tier city-states without Admin1 (e.g. SG)
     Admin1,
+    /// Country (`country`) features only
+    Country,
     /// All 3 levels (`country` + `prefecture` + `municipality`)
     All,
+}
+
+impl PackLevel {
+    fn schema_level_str(self) -> &'static str {
+        match self {
+            PackLevel::Country => "country",
+            PackLevel::Admin1 => "admin1",
+            PackLevel::Municipality => "admin2",
+            PackLevel::All => "mixed",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -121,13 +143,152 @@ pub fn asia_pack_presets() -> Vec<PackSpec> {
         PackSpec {
             id: "asia-admin1".into(),
             label: "Asia 45 Countries (Admin1 core)".into(),
-            profiles: asia_45,
+            profiles: asia_45.clone(),
             level: PackLevel::Admin1,
             tol_m: 200.0,
-            cell_deg: 0.10,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "asia-country".into(),
+            label: "Asia 45 Countries (Country)".into(),
+            profiles: asia_45,
+            level: PackLevel::Country,
+            tol_m: 200.0,
+            cell_deg: 0.25,
         },
     ]
 }
+
+// ---------- Geofabrik download manifest / snapshot metadata ----------
+
+#[derive(Debug, Deserialize)]
+struct GeofabrikManifest {
+    #[serde(default)]
+    records: BTreeMap<String, GeofabrikManifestEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeofabrikManifestEntry {
+    #[serde(default)]
+    rel_path: String,
+    #[serde(default)]
+    size_bytes: u64,
+    #[serde(default)]
+    md5: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InputPbfInfo {
+    pub id: String,
+    pub file: String,
+    pub snapshot: Option<String>,
+    pub size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub md5: Option<String>,
+}
+
+/// Extract `YYYY-MM-DD` from Geofabrik dated filename like `japan-261209.osm.pbf`.
+pub fn parse_snapshot_from_pbf_name(name: &str) -> Option<String> {
+    let stem = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .strip_suffix(".osm.pbf")?;
+    let (_, date_part) = stem.rsplit_once('-')?;
+    if date_part.len() == 6 && date_part.chars().all(|c| c.is_ascii_digit()) {
+        let yy = &date_part[0..2];
+        let mm = &date_part[2..4];
+        let dd = &date_part[4..6];
+        return Some(format!("20{yy}-{mm}-{dd}"));
+    }
+    None
+}
+
+fn load_geofabrik_inputs(geofabrik_dir: Option<&Path>) -> Vec<InputPbfInfo> {
+    let Some(dir) = geofabrik_dir else {
+        return Vec::new();
+    };
+    let path = dir.join("_downloads.json");
+    let Ok(f) = File::open(&path) else {
+        return Vec::new();
+    };
+    let Ok(m) = serde_json::from_reader::<_, GeofabrikManifest>(BufReader::new(f)) else {
+        return Vec::new();
+    };
+    m.records
+        .into_iter()
+        .map(|(id, e)| {
+            let snap = parse_snapshot_from_pbf_name(&e.rel_path);
+            InputPbfInfo {
+                id,
+                file: e.rel_path,
+                snapshot: snap,
+                size_bytes: e.size_bytes,
+                md5: e.md5,
+            }
+        })
+        .collect()
+}
+
+fn profile_to_geofabrik_id(code: &str) -> &'static str {
+    match code {
+        "JP" => "asia/japan",
+        "CN" => "asia/china",
+        "KR" => "asia/south-korea",
+        "KP" => "asia/north-korea",
+        "TW" => "asia/taiwan",
+        "MN" => "asia/mongolia",
+        "TH" => "asia/thailand",
+        "VN" => "asia/vietnam",
+        "ID" => "asia/indonesia",
+        "MY" | "SG" | "BN" => "asia/malaysia-singapore-brunei",
+        "PH" => "asia/philippines",
+        "KH" => "asia/cambodia",
+        "LA" => "asia/laos",
+        "MM" => "asia/myanmar",
+        "TL" => "asia/east-timor",
+        "IN" => "asia/india",
+        "BD" => "asia/bangladesh",
+        "PK" => "asia/pakistan",
+        "NP" => "asia/nepal",
+        "LK" => "asia/sri-lanka",
+        "BT" => "asia/bhutan",
+        "MV" => "asia/maldives",
+        "AF" => "asia/afghanistan",
+        "KZ" => "asia/kazakhstan",
+        "UZ" => "asia/uzbekistan",
+        "KG" => "asia/kyrgyzstan",
+        "TJ" => "asia/tajikistan",
+        "TM" => "asia/turkmenistan",
+        "IR" => "asia/iran",
+        "IQ" => "asia/iraq",
+        "SA" | "AE" | "OM" | "KW" | "QA" | "BH" => "asia/gcc-states",
+        "YE" => "asia/yemen",
+        "SY" => "asia/syria",
+        "JO" => "asia/jordan",
+        "LB" => "asia/lebanon",
+        "IL" => "asia/israel-and-palestine",
+        "AM" => "asia/armenia",
+        "AZ" => "asia/azerbaijan",
+        "RU-FE" => "russia/far-eastern-fed-district",
+        _ => "",
+    }
+}
+
+fn pack_input_pbfs(profiles: &[String], all_inputs: &[InputPbfInfo]) -> Vec<InputPbfInfo> {
+    let wanted: FxHashSet<&str> = profiles
+        .iter()
+        .map(|p| profile_to_geofabrik_id(p.as_str()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    all_inputs
+        .iter()
+        .filter(|i| wanted.contains(i.id.as_str()))
+        .cloned()
+        .collect()
+}
+
+// ---------- Multilingual name catalog ----------
 
 type NameTriple = (String, Option<String>, Option<String>);
 
@@ -157,6 +318,18 @@ fn pick_lang(lang: DisplayLang, native: &str, en: Option<&str>, ja: Option<&str>
         DisplayLang::En => en.unwrap_or(native).to_string(),
         DisplayLang::Native => native.to_string(),
     }
+}
+
+fn names_object(local: &str, en: Option<&str>, ja: Option<&str>) -> Value {
+    let mut m = Map::new();
+    m.insert("local".into(), Value::String(local.to_string()));
+    if let Some(e) = en.map(str::trim).filter(|s| !s.is_empty()) {
+        m.insert("en".into(), Value::String(e.to_string()));
+    }
+    if let Some(j) = ja.map(str::trim).filter(|s| !s.is_empty()) {
+        m.insert("ja".into(), Value::String(j.to_string()));
+    }
+    Value::Object(m)
 }
 
 impl NameCatalog {
@@ -195,47 +368,63 @@ impl NameCatalog {
         }
     }
 
-    fn display_country(&self, p: &Value, lang: DisplayLang) -> String {
+    fn country_triple(&self, p: &Value) -> NameTriple {
         let iso1 = opt_str(p, "iso3166_1").unwrap_or_default();
         let raw_c = opt_str(p, "country").unwrap_or_default();
-        if let Some((n, en, ja)) = self
+        if let Some(t) = self
             .countries
             .get(&(iso1.clone(), raw_c.clone()))
             .or_else(|| self.countries_by_iso.get(&iso1))
         {
-            return pick_lang(lang, n, en.as_deref(), ja.as_deref());
+            return t.clone();
         }
-        raw_c
+        (raw_c, None, None)
     }
 
-    fn display_prefecture(&self, p: &Value, lang: DisplayLang) -> Option<String> {
+    fn prefecture_triple(&self, p: &Value) -> Option<NameTriple> {
         let iso1 = opt_str(p, "iso3166_1").unwrap_or_default();
         let raw_pref = opt_str(p, "prefecture")?;
         if let Some(code) = opt_str(p, "pref_code") {
-            if let Some((n, en, ja)) = self.prefs_by_code.get(&(iso1.clone(), code)) {
-                return Some(pick_lang(lang, n, en.as_deref(), ja.as_deref()));
+            if let Some(t) = self.prefs_by_code.get(&(iso1.clone(), code)) {
+                return Some(t.clone());
             }
         }
-        if let Some((n, en, ja)) = self.prefs_by_name.get(&(iso1, raw_pref.clone())) {
-            return Some(pick_lang(lang, n, en.as_deref(), ja.as_deref()));
+        if let Some(t) = self.prefs_by_name.get(&(iso1, raw_pref.clone())) {
+            return Some(t.clone());
         }
-        Some(raw_pref)
+        Some((raw_pref, None, None))
+    }
+
+    fn feature_names(&self, p: &Value) -> NameTriple {
+        let native = opt_str(p, "name").unwrap_or_default();
+        let en = opt_str(p, "name_en");
+        let mut ja = opt_str(p, "name_ja");
+        // For Japanese wards (`横浜市中区`), guarantee `ja` is also the completed form (`横浜市中区`), not just `中区`.
+        if opt_str(p, "iso3166_1").as_deref() == Some("JP")
+            && (opt_str(p, "ward").is_some() || ja.is_none())
+        {
+            ja = Some(native.clone());
+        }
+        (native, en, ja)
+    }
+
+    fn display_country(&self, p: &Value, lang: DisplayLang) -> String {
+        let (n, en, ja) = self.country_triple(p);
+        pick_lang(lang, &n, en.as_deref(), ja.as_deref())
+    }
+
+    fn display_prefecture(&self, p: &Value, lang: DisplayLang) -> Option<String> {
+        let (n, en, ja) = self.prefecture_triple(p)?;
+        Some(pick_lang(lang, &n, en.as_deref(), ja.as_deref()))
     }
 
     fn display_name(&self, p: &Value, lang: DisplayLang) -> String {
-        let native = opt_str(p, "name").unwrap_or_default();
-        let en = opt_str(p, "name_en");
-        let ja = opt_str(p, "name_ja");
-        // For Japanese wards (`横浜市中区`), OSM `name:ja` is often just `中区` while `name` already has `横浜市中区`.
-        if lang == DisplayLang::Ja
-            && opt_str(p, "iso3166_1").as_deref() == Some("JP")
-            && opt_str(p, "ward").is_some()
-        {
-            return native;
-        }
-        pick_lang(lang, &native, en.as_deref(), ja.as_deref())
+        let (n, en, ja) = self.feature_names(p);
+        pick_lang(lang, &n, en.as_deref(), ja.as_deref())
     }
 }
+
+// ---------- Full mgc.bin benchmark estimator (reference / comparison only) ----------
 
 struct MgcRecord {
     code: String,
@@ -264,6 +453,18 @@ pub struct MgcFullStats {
     pub strings_bytes: usize,
     pub mgc_total_bytes: usize,
     pub mgc_gz_bytes: usize,
+    pub geojson_bytes: usize,
+    pub geojson_gz_bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportStats {
+    pub features: usize,
+    pub zero_features: usize,
+    pub polys: usize,
+    pub rings: usize,
+    pub vertices: usize,
+    pub bounds: [f64; 4],
     pub geojson_bytes: usize,
     pub geojson_gz_bytes: usize,
 }
@@ -325,7 +526,7 @@ impl StringTable {
     }
 }
 
-/// Compute exact `mgc.bin` section sizes (matching `crates/mgc-build/src/lib.rs`) + full gzip size.
+/// Estimate `mgc.bin` section sizes (for `--compare` benchmark estimation; authoritative binary output is `mgc-build`).
 fn estimate_full_mgc_bin(
     records: &[MgcRecord],
     tol_m: f64,
@@ -348,7 +549,6 @@ fn estimate_full_mgc_bin(
     let mut g_max_lat = i32::MIN;
     let mut g_max_lon = i32::MIN;
 
-    // Flat polygon list for grid boundary-cell pass: (poly_idx, &rings)
     let mut flat_polys: Vec<&Vec<Vec<Pt>>> = Vec::new();
 
     for (muni_idx, rec) in records.iter().enumerate() {
@@ -412,7 +612,6 @@ fn estimate_full_mgc_bin(
         bail!("Grid too large ({rows}x{cols} = {grid_cells} cells) for cell_deg={cell_deg}");
     }
 
-    // Exact boundary-cell pass matching mgc-build
     let margin = (tol_m / 11.0).ceil() + 1.0;
     let ext = (margin / cell as f64).ceil() as usize;
     let mut touch: FxHashMap<usize, Vec<u32>> = FxHashMap::default();
@@ -563,8 +762,151 @@ fn load_profiles_raw(
     Ok((all_props, all_geoms))
 }
 
-/// Build enriched properties + `(code, pref, name)` tuple for `mgc.bin`.
-fn enrich_properties(
+fn feature_code(raw: &Value, iso1: &str, osm_id: i64) -> String {
+    if iso1 == "JP" {
+        if let Some(jis) = opt_str(raw, "jis_code") {
+            return jis;
+        }
+    }
+    format!("{iso1}:{osm_id}")
+}
+
+/// Build neutral `mgc` schema v1 properties (+ optional `N03_*` compatibility fields).
+fn build_mgc_v1_properties(
+    raw: &Value,
+    catalog: &NameCatalog,
+    lang: DisplayLang,
+    is_single_country: bool,
+    pack_level: PackLevel,
+    mgc_compat: bool,
+) -> (Value, String, String, String) {
+    let raw_lvl = raw["level"].as_str().unwrap_or("");
+    let iso1 = opt_str(raw, "iso3166_1").unwrap_or_default();
+    let osm_id = raw["osm_id"].as_i64().unwrap_or(0);
+    let native_level = raw["admin_level"].as_u64().unwrap_or(0);
+
+    let out_level = match pack_level {
+        PackLevel::Country => "country",
+        PackLevel::Admin1 => "admin1",
+        PackLevel::Municipality => "admin2",
+        PackLevel::All => match raw_lvl {
+            "country" => "country",
+            "prefecture" => "admin1",
+            _ => "admin2",
+        },
+    };
+
+    let code = feature_code(raw, &iso1, osm_id);
+    let (f_local, f_en, f_ja) = catalog.feature_names(raw);
+    let (c_local, c_en, c_ja) = catalog.country_triple(raw);
+
+    let mut obj = Map::new();
+    obj.insert("code".into(), Value::String(code.clone()));
+    obj.insert("country".into(), Value::String(iso1.clone()));
+    obj.insert("level".into(), Value::String(out_level.into()));
+    if let Some(iso2) = opt_str(raw, "iso3166_2") {
+        obj.insert("admin1_code".into(), Value::String(iso2));
+    }
+    obj.insert(
+        "names".into(),
+        names_object(&f_local, f_en.as_deref(), f_ja.as_deref()),
+    );
+
+    // Parents
+    if out_level != "country" {
+        let mut parents = Map::new();
+        parents.insert(
+            "country".into(),
+            json!({ "names": names_object(&c_local, c_en.as_deref(), c_ja.as_deref()) }),
+        );
+        if out_level == "admin2" {
+            if let Some((p_local, p_en, p_ja)) = catalog.prefecture_triple(raw) {
+                if p_local != c_local {
+                    parents.insert(
+                        "admin1".into(),
+                        json!({ "names": names_object(&p_local, p_en.as_deref(), p_ja.as_deref()) }),
+                    );
+                }
+            }
+        }
+        obj.insert("parents".into(), Value::Object(parents));
+    }
+
+    // Source IDs
+    let mut source_id = Map::new();
+    if osm_id != 0 {
+        source_id.insert("osm_relation".into(), Value::Number(osm_id.into()));
+    }
+    if let Some(wd) = opt_str(raw, "wikidata") {
+        source_id.insert("wikidata".into(), Value::String(wd));
+    }
+    if let Some(jis) = opt_str(raw, "jis_code") {
+        source_id.insert("jis".into(), Value::String(jis));
+    }
+    if !source_id.is_empty() {
+        obj.insert("source_id".into(), Value::Object(source_id));
+    }
+    if native_level > 0 {
+        obj.insert("native_level".into(), Value::Number(native_level.into()));
+    }
+
+    // Flags (`maritime`, `disputed`, plus `admin1_fallback_from_country` when a country fills an admin1 pack)
+    let mut flags: Vec<String> = raw
+        .get("flags")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if pack_level == PackLevel::Admin1 && raw_lvl == "country" {
+        flags.push("admin1_fallback_from_country".into());
+    }
+    if !flags.is_empty() {
+        flags.sort();
+        flags.dedup();
+        obj.insert(
+            "flags".into(),
+            Value::Array(flags.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    // Display labels for N03_* backward compatibility & benchmark meta
+    let d_country = pick_lang(lang, &c_local, c_en.as_deref(), c_ja.as_deref());
+    let d_pref = match raw_lvl {
+        "country" => None,
+        "prefecture" => Some(pick_lang(lang, &f_local, f_en.as_deref(), f_ja.as_deref())),
+        _ => catalog.display_prefecture(raw, lang),
+    };
+    let d_name = pick_lang(lang, &f_local, f_en.as_deref(), f_ja.as_deref());
+    let (mgc_pref, mgc_name) = match pack_level {
+        PackLevel::Admin1 | PackLevel::Country => (d_country.clone(), d_name.clone()),
+        _ => {
+            let pref_label = if is_single_country {
+                d_pref.clone().unwrap_or_else(|| d_country.clone())
+            } else {
+                match &d_pref {
+                    Some(pr) if pr != &d_country => format!("{d_country} / {pr}"),
+                    _ => d_country.clone(),
+                }
+            };
+            (pref_label, d_name.clone())
+        }
+    };
+
+    if mgc_compat {
+        obj.insert("N03_007".into(), Value::String(code.clone()));
+        obj.insert("N03_001".into(), Value::String(mgc_pref.clone()));
+        obj.insert("N03_004".into(), Value::String(mgc_name.clone()));
+    }
+
+    (Value::Object(obj), code, mgc_pref, mgc_name)
+}
+
+/// Build legacy flat properties (+ optional `N03_*` compatibility fields).
+fn build_legacy_properties(
     raw: &Value,
     catalog: &NameCatalog,
     lang: DisplayLang,
@@ -584,18 +926,10 @@ fn enrich_properties(
     };
     let d_name = catalog.display_name(raw, lang);
 
-    // Build stable unique code (`N03_007`)
-    let code = if iso1 == "JP" {
-        opt_str(raw, "jis_code").unwrap_or_else(|| format!("JP:{osm_id}"))
-    } else if lvl == "prefecture" {
-        opt_str(raw, "iso3166_2").unwrap_or_else(|| format!("{iso1}:{osm_id}"))
-    } else {
-        format!("{iso1}:{osm_id}")
-    };
+    let code = feature_code(raw, &iso1, osm_id);
 
-    // Build `pref` (`N03_001`) and `name` (`N03_004`) for mgc.bin
     let (mgc_pref, mgc_name) = match pack_level {
-        PackLevel::Admin1 => (d_country.clone(), d_name.clone()),
+        PackLevel::Admin1 | PackLevel::Country => (d_country.clone(), d_name.clone()),
         _ => {
             let pref_label = if is_single_country {
                 d_pref.clone().unwrap_or_else(|| d_country.clone())
@@ -633,6 +967,12 @@ fn enrich_properties(
 /// Select feature indices according to `PackLevel`.
 fn select_feature_indices(props: &[Value], level: PackLevel) -> Vec<usize> {
     match level {
+        PackLevel::Country => props
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p["level"].as_str() == Some("country"))
+            .map(|(i, _)| i)
+            .collect(),
         PackLevel::Municipality => props
             .iter()
             .enumerate()
@@ -667,14 +1007,22 @@ fn select_feature_indices(props: &[Value], level: PackLevel) -> Vec<usize> {
 }
 
 struct PreparedPack {
-    topo: LevelTopology,
+    sel_geoms: Vec<MultiPolygon>,
     enriched_props: Vec<Value>,
-    mgc_meta: Vec<(String, String, String)>, // (code, pref, name) indexed by local feat_idx
+    mgc_meta: Vec<(String, String, String)>,
+}
+
+impl PreparedPack {
+    fn build_topology(&self, id: &str) -> LevelTopology {
+        let local_indices: Vec<usize> = (0..self.enriched_props.len()).collect();
+        LevelTopology::build(id.to_string(), local_indices, &self.sel_geoms)
+    }
 }
 
 fn prepare_pack(
     raw_dir: &Path,
     spec: &PackSpec,
+    schema: PackSchema,
     lang: DisplayLang,
     mgc_compat: bool,
 ) -> Result<PreparedPack> {
@@ -688,39 +1036,162 @@ fn prepare_pack(
     let mut mgc_meta = Vec::with_capacity(selected.len());
 
     for idx in selected {
-        let (ep, code, pref, name) = enrich_properties(
-            &all_props[idx],
-            &catalog,
-            lang,
-            is_single_country,
-            spec.level,
-            mgc_compat,
-        );
+        let (ep, code, pref, name) = match schema {
+            PackSchema::MgcV1 => build_mgc_v1_properties(
+                &all_props[idx],
+                &catalog,
+                lang,
+                is_single_country,
+                spec.level,
+                mgc_compat,
+            ),
+            PackSchema::Legacy => build_legacy_properties(
+                &all_props[idx],
+                &catalog,
+                lang,
+                is_single_country,
+                spec.level,
+                mgc_compat,
+            ),
+        };
         sel_props.push(ep);
         sel_geoms.push(all_geoms[idx].clone());
         mgc_meta.push((code, pref, name));
     }
 
-    let local_indices: Vec<usize> = (0..sel_props.len()).collect();
-    let topo = LevelTopology::build(spec.id.clone(), local_indices, &sel_geoms);
     Ok(PreparedPack {
-        topo,
+        sel_geoms,
         enriched_props: sel_props,
         mgc_meta,
     })
 }
 
+fn build_mgc_header(
+    spec: &PackSpec,
+    pack_inputs: &[InputPbfInfo],
+    snapshot: &str,
+    source_tolerance_m: f64,
+) -> Value {
+    let source = if pack_inputs.is_empty() {
+        format!("OpenStreetMap via Geofabrik ({})", spec.profiles.join(", "))
+    } else if pack_inputs.len() <= 3 {
+        let files: Vec<&str> = pack_inputs
+            .iter()
+            .map(|i| i.file.rsplit(['/', '\\']).next().unwrap_or(i.file.as_str()))
+            .collect();
+        format!("OpenStreetMap via Geofabrik ({})", files.join(", "))
+    } else {
+        format!(
+            "OpenStreetMap via Geofabrik ({} PBF files, {} countries/regions)",
+            pack_inputs.len(),
+            spec.profiles.len()
+        )
+    };
+    json!({
+        "schema": 1,
+        "source": source,
+        "snapshot": snapshot,
+        "license": "ODbL-1.0",
+        "attribution": "© OpenStreetMap contributors",
+        "level": spec.level.schema_level_str(),
+        "source_tolerance_m": source_tolerance_m,
+        "generator": format!("osm-data-handler {TOOL_VERSION}"),
+    })
+}
+
+/// Export full-resolution GeoJSON (zero simplification, exact 1e-7 deg shared vertices) with `mgc` schema v1 header.
+fn export_full_res_v1(
+    prep: &PreparedPack,
+    mgc_header: &Value,
+    export_path: &Path,
+) -> Result<ExportStats> {
+    let mut gj_buf: Vec<u8> = Vec::with_capacity(512 * 1024);
+    gj_buf.extend_from_slice(b"{\"type\":\"FeatureCollection\",\"mgc\":");
+    serde_json::to_writer(&mut gj_buf, mgc_header)?;
+    gj_buf.extend_from_slice(b",\"features\":[\n");
+
+    let mut polys = 0usize;
+    let mut rings = 0usize;
+    let mut vertices = 0usize;
+    let mut min_lat = f64::INFINITY;
+    let mut min_lon = f64::INFINITY;
+    let mut max_lat = f64::NEG_INFINITY;
+    let mut max_lon = f64::NEG_INFINITY;
+    let mut zero_features = 0usize;
+    let mut written = 0usize;
+
+    for (feat_idx, mp) in prep.sel_geoms.iter().enumerate() {
+        if mp.is_empty() {
+            zero_features += 1;
+            continue;
+        }
+        polys += mp.len();
+        for poly in mp {
+            rings += poly.len();
+            for ring in poly {
+                vertices += ring.len();
+                for &(lon, lat) in ring {
+                    min_lat = min_lat.min(lat);
+                    min_lon = min_lon.min(lon);
+                    max_lat = max_lat.max(lat);
+                    max_lon = max_lon.max(lon);
+                }
+            }
+        }
+        if written > 0 {
+            gj_buf.extend_from_slice(b",\n");
+        }
+        gj_buf.extend_from_slice(b"{\"type\":\"Feature\",\"properties\":");
+        serde_json::to_writer(&mut gj_buf, &prep.enriched_props[feat_idx])?;
+        gj_buf.extend_from_slice(b",\"geometry\":");
+        write_geojson_geom(&mut gj_buf, mp, 7)?;
+        gj_buf.push(b'}');
+        written += 1;
+    }
+    gj_buf.extend_from_slice(b"\n]}\n");
+
+    if let Some(parent) = export_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut w = BufWriter::with_capacity(4 * 1024 * 1024, File::create(export_path)?);
+    w.write_all(&gj_buf)?;
+    w.flush()?;
+
+    let geojson_bytes = gj_buf.len();
+    let geojson_gz_bytes = gzip_size(&gj_buf);
+    Ok(ExportStats {
+        features: written,
+        zero_features,
+        polys,
+        rings,
+        vertices,
+        bounds: [min_lat, min_lon, max_lat, max_lon],
+        geojson_bytes,
+        geojson_gz_bytes,
+    })
+}
+
 fn evaluate_and_optionally_export(
     prep: &PreparedPack,
+    topo: &LevelTopology,
     tol_m: f64,
     cell_deg: f64,
+    mgc_header: Option<&Value>,
     export_path: Option<&Path>,
 ) -> Result<MgcFullStats> {
-    let simplified = prep.topo.simplify(tol_m, Q, 0.0);
+    let simplified = topo.simplify(tol_m, Q, 0.0);
     let decimals = decimals_for_quant(Q);
 
     let mut gj_buf: Vec<u8> = Vec::with_capacity(256 * 1024);
-    gj_buf.extend_from_slice(b"{\"type\":\"FeatureCollection\",\"features\":[\n");
+    if let Some(hdr) = mgc_header {
+        gj_buf.extend_from_slice(b"{\"type\":\"FeatureCollection\",\"mgc\":");
+        serde_json::to_writer(&mut gj_buf, hdr)?;
+        gj_buf.extend_from_slice(b",\"features\":[\n");
+    } else {
+        gj_buf.extend_from_slice(b"{\"type\":\"FeatureCollection\",\"features\":[\n");
+    }
 
     let mut records: Vec<MgcRecord> = Vec::with_capacity(simplified.len());
     let mut zero_features = 0usize;
@@ -780,29 +1251,42 @@ struct PackManifestEntry {
     id: String,
     label: String,
     file: String,
+    schema: String,
     level: String,
-    lang: String,
+    source_tolerance_m: f64,
+    recommended_cell_deg: f64,
     profiles: Vec<String>,
-    tol_m: f64,
-    cell_deg: f64,
-    stats: MgcFullStats,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<InputPbfInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    export_stats: Option<ExportStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_mgc_stats: Option<MgcFullStats>,
 }
 
 #[derive(Debug, Serialize)]
 struct PackManifest {
+    schema: u32,
     generated_at: String,
+    generator: String,
+    license: String,
+    attribution: String,
+    snapshot: String,
     packs: Vec<PackManifestEntry>,
 }
 
 pub struct PackCliOptions {
     pub raw_dir: PathBuf,
+    pub geofabrik_dir: Option<PathBuf>,
     pub out_dir: Option<PathBuf>,
     pub packs_filter: String,
+    pub schema: PackSchema,
     pub lang: DisplayLang,
     pub mgc_compat: bool,
     pub compare: bool,
     pub tol_override: Option<f64>,
     pub cell_override: Option<f64>,
+    pub snapshot_override: Option<String>,
 }
 
 pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
@@ -810,7 +1294,15 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
     let presets = asia_pack_presets();
 
     let selected: Vec<PackSpec> = if opts.packs_filter.eq_ignore_ascii_case("all") {
-        presets
+        // Default `all` excludes `asia-country` in `--compare` to match the 8-pack benchmark, includes all in export
+        if opts.compare {
+            presets
+                .into_iter()
+                .filter(|p| p.id != "asia-country")
+                .collect()
+        } else {
+            presets
+        }
     } else {
         let wanted: Vec<String> = opts
             .packs_filter
@@ -824,7 +1316,7 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
             .collect();
         if v.is_empty() {
             bail!(
-                "No packs matched `{}`. Available: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1",
+                "No packs matched `{}`. Available: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1, asia-country",
                 opts.packs_filter
             );
         }
@@ -832,7 +1324,9 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
     };
 
     if opts.compare {
-        println!("=== Asia Regional Pack & Admin1 Full mgc.bin Size Benchmark ===");
+        println!(
+            "=== Asia Regional Pack & Admin1 Estimated mgc.bin Size Benchmark (authoritative build: mgc-build) ==="
+        );
         println!(
             "{:<14} {:>6} {:>6} {:>7} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}",
             "PACK",
@@ -857,18 +1351,20 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
         let mut sum_opt_gz = 0usize;
 
         for spec in &selected {
-            let prep = prepare_pack(&opts.raw_dir, spec, opts.lang, opts.mgc_compat)?;
+            let prep = prepare_pack(&opts.raw_dir, spec, opts.schema, opts.lang, opts.mgc_compat)?;
+            let topo = prep.build_topology(&spec.id);
             let configs: Vec<(f64, f64)> = match spec.level {
                 PackLevel::Admin1 => {
                     vec![(100.0, 0.10), (200.0, 0.10), (200.0, 0.25), (500.0, 0.25)]
                 }
+                PackLevel::Country => vec![(200.0, 0.25), (500.0, 0.25)],
                 _ if spec.id == "jp" => vec![(50.0, 0.05), (100.0, 0.05)],
                 _ if spec.id == "ru-fe" => vec![(100.0, 0.25), (200.0, 0.25)],
                 _ => vec![(50.0, 0.05), (50.0, 0.10), (100.0, 0.10)],
             };
 
             for (tol, cell) in configs {
-                let st = evaluate_and_optionally_export(&prep, tol, cell, None)?;
+                let st = evaluate_and_optionally_export(&prep, &topo, tol, cell, None, None)?;
                 let poly_bytes = st.s_pidx_bytes + st.s_pdata_bytes;
                 let misc_bytes =
                     st.s_blist_bytes + st.s_munis_bytes + st.strings_bytes + HEADER_LEN;
@@ -911,7 +1407,6 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
             }
         }
 
-        // Also benchmark monolithic Asia-45 (all 45 countries in 1 file) at 50m & 100m
         if opts.packs_filter.eq_ignore_ascii_case("all") {
             let asia45_spec = PackSpec {
                 id: "asia-45-mono".into(),
@@ -925,10 +1420,17 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                 tol_m: 100.0,
                 cell_deg: 0.10,
             };
-            let prep = prepare_pack(&opts.raw_dir, &asia45_spec, opts.lang, opts.mgc_compat)?;
+            let prep = prepare_pack(
+                &opts.raw_dir,
+                &asia45_spec,
+                opts.schema,
+                opts.lang,
+                opts.mgc_compat,
+            )?;
+            let topo = prep.build_topology(&asia45_spec.id);
             println!("{}", "-".repeat(115));
             for (tol, cell) in [(50.0, 0.05), (50.0, 0.10), (100.0, 0.10)] {
-                let st = evaluate_and_optionally_export(&prep, tol, cell, None)?;
+                let st = evaluate_and_optionally_export(&prep, &topo, tol, cell, None, None)?;
                 let poly_bytes = st.s_pidx_bytes + st.s_pdata_bytes;
                 let misc_bytes =
                     st.s_blist_bytes + st.s_munis_bytes + st.strings_bytes + HEADER_LEN;
@@ -977,6 +1479,23 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
         .context("--out-dir is required unless --compare is specified")?;
     fs::create_dir_all(&out_dir)?;
 
+    let all_inputs = load_geofabrik_inputs(opts.geofabrik_dir.as_deref());
+    let global_snapshot = opts
+        .snapshot_override
+        .clone()
+        .or_else(|| {
+            all_inputs
+                .iter()
+                .filter_map(|i| i.snapshot.as_deref())
+                .max()
+                .map(ToString::to_string)
+        })
+        .unwrap_or_else(|| utc_now_rfc3339()[..10].to_string());
+
+    let schema_str = match opts.schema {
+        PackSchema::MgcV1 => "mgc-v1",
+        PackSchema::Legacy => "legacy",
+    };
     let lang_str = match opts.lang {
         DisplayLang::Ja => "ja",
         DisplayLang::En => "en",
@@ -984,52 +1503,164 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
     };
 
     println!(
-        "=== Exporting Regional Packs (lang={lang_str}, mgc_compat={}) ===",
+        "=== Exporting Regional Packs (schema={schema_str}, snapshot={global_snapshot}, n03_compat={}) ===",
         opts.mgc_compat
     );
-    println!(
-        "{:<14} {:>6} {:>6} {:>7} {:>7} {:>10} {:>10} {:>10} {:>10}",
-        "PACK", "TOL", "CELL", "FEATS", "POLYS", "GEOJSON", "GJ.GZ", "MGC.BIN", "MGC.GZ"
-    );
-    println!("{}", "-".repeat(92));
+    if opts.schema == PackSchema::MgcV1 && opts.tol_override.unwrap_or(0.0) <= 0.0 {
+        println!(
+            "{:<14} {:<8} {:>6} {:>7} {:>7} {:>11} {:>10} {:>10}",
+            "PACK", "LEVEL", "TOL", "FEATS", "POLYS", "VERTICES", "GEOJSON", "GJ.GZ"
+        );
+        println!("{}", "-".repeat(82));
+    } else {
+        println!(
+            "{:<14} {:>6} {:>6} {:>7} {:>7} {:>10} {:>10} {:>10} {:>10}",
+            "PACK", "TOL", "CELL", "FEATS", "POLYS", "GEOJSON", "GJ.GZ", "EST.MGC", "EST.GZ"
+        );
+        println!("{}", "-".repeat(92));
+    }
 
     let mut manifest_entries = Vec::new();
     for spec in &selected {
-        let tol = opts.tol_override.unwrap_or(spec.tol_m);
         let cell = opts.cell_override.unwrap_or(spec.cell_deg);
-        let prep = prepare_pack(&opts.raw_dir, spec, opts.lang, opts.mgc_compat)?;
-        let fname = format!("{}-{:.0}m-{lang_str}.geojson", spec.id, tol);
-        let out_path = out_dir.join(&fname);
-        let st = evaluate_and_optionally_export(&prep, tol, cell, Some(&out_path))?;
+        let prep = prepare_pack(&opts.raw_dir, spec, opts.schema, opts.lang, opts.mgc_compat)?;
+        let p_inputs = pack_input_pbfs(&spec.profiles, &all_inputs);
+        let p_snapshot = opts
+            .snapshot_override
+            .clone()
+            .or_else(|| {
+                p_inputs
+                    .iter()
+                    .filter_map(|i| i.snapshot.as_deref())
+                    .max()
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_else(|| global_snapshot.clone());
 
-        println!(
-            "{:<14} {:>5.0}m {:>5.2}° {:>7} {:>7} {:>10} {:>10} {:>10} {:>10}",
-            spec.id,
-            tol,
-            cell,
-            fmt_num(st.features),
-            fmt_num(st.polys),
-            fmt_bytes(st.geojson_bytes),
-            fmt_bytes(st.geojson_gz_bytes),
-            fmt_bytes(st.mgc_total_bytes),
-            fmt_bytes(st.mgc_gz_bytes),
-        );
+        match opts.schema {
+            PackSchema::MgcV1 => {
+                // Full resolution (tol=0.0) by default so mgc-build owns simplification & border_m!
+                let tol = opts.tol_override.unwrap_or(0.0);
+                let lvl_str = spec.level.schema_level_str();
+                let base_name = if spec.id.ends_with(lvl_str) {
+                    spec.id.clone()
+                } else {
+                    format!("{}-{lvl_str}", spec.id)
+                };
+                let fname = if tol <= 0.0 {
+                    format!("{base_name}.geojson")
+                } else {
+                    format!("{base_name}-{tol:.0}m.geojson")
+                };
+                let out_path = out_dir.join(&fname);
+                let mgc_hdr = build_mgc_header(spec, &p_inputs, &p_snapshot, tol);
 
-        manifest_entries.push(PackManifestEntry {
-            id: spec.id.clone(),
-            label: spec.label.clone(),
-            file: fname,
-            level: format!("{:?}", spec.level).to_lowercase(),
-            lang: lang_str.into(),
-            profiles: spec.profiles.clone(),
-            tol_m: tol,
-            cell_deg: cell,
-            stats: st,
-        });
+                if tol <= 0.0 {
+                    let st = export_full_res_v1(&prep, &mgc_hdr, &out_path)?;
+                    println!(
+                        "{:<14} {:<8} {:>5.0}m {:>7} {:>7} {:>11} {:>10} {:>10}",
+                        spec.id,
+                        lvl_str,
+                        0.0,
+                        fmt_num(st.features),
+                        fmt_num(st.polys),
+                        fmt_num(st.vertices),
+                        fmt_bytes(st.geojson_bytes),
+                        fmt_bytes(st.geojson_gz_bytes),
+                    );
+                    manifest_entries.push(PackManifestEntry {
+                        id: spec.id.clone(),
+                        label: spec.label.clone(),
+                        file: fname,
+                        schema: schema_str.into(),
+                        level: lvl_str.into(),
+                        source_tolerance_m: 0.0,
+                        recommended_cell_deg: cell,
+                        profiles: spec.profiles.clone(),
+                        inputs: p_inputs,
+                        export_stats: Some(st),
+                        estimated_mgc_stats: None,
+                    });
+                } else {
+                    let topo = prep.build_topology(&spec.id);
+                    let st = evaluate_and_optionally_export(
+                        &prep,
+                        &topo,
+                        tol,
+                        cell,
+                        Some(&mgc_hdr),
+                        Some(&out_path),
+                    )?;
+                    println!(
+                        "{:<14} {:>5.0}m {:>5.2}° {:>7} {:>7} {:>10} {:>10} {:>10} {:>10}",
+                        spec.id,
+                        tol,
+                        cell,
+                        fmt_num(st.features),
+                        fmt_num(st.polys),
+                        fmt_bytes(st.geojson_bytes),
+                        fmt_bytes(st.geojson_gz_bytes),
+                        fmt_bytes(st.mgc_total_bytes),
+                        fmt_bytes(st.mgc_gz_bytes),
+                    );
+                    manifest_entries.push(PackManifestEntry {
+                        id: spec.id.clone(),
+                        label: spec.label.clone(),
+                        file: fname,
+                        schema: schema_str.into(),
+                        level: lvl_str.into(),
+                        source_tolerance_m: tol,
+                        recommended_cell_deg: cell,
+                        profiles: spec.profiles.clone(),
+                        inputs: p_inputs,
+                        export_stats: None,
+                        estimated_mgc_stats: Some(st),
+                    });
+                }
+            }
+            PackSchema::Legacy => {
+                let tol = opts.tol_override.unwrap_or(spec.tol_m);
+                let topo = prep.build_topology(&spec.id);
+                let fname = format!("{}-{:.0}m-{lang_str}.geojson", spec.id, tol);
+                let out_path = out_dir.join(&fname);
+                let st =
+                    evaluate_and_optionally_export(&prep, &topo, tol, cell, None, Some(&out_path))?;
+                println!(
+                    "{:<14} {:>5.0}m {:>5.2}° {:>7} {:>7} {:>10} {:>10} {:>10} {:>10}",
+                    spec.id,
+                    tol,
+                    cell,
+                    fmt_num(st.features),
+                    fmt_num(st.polys),
+                    fmt_bytes(st.geojson_bytes),
+                    fmt_bytes(st.geojson_gz_bytes),
+                    fmt_bytes(st.mgc_total_bytes),
+                    fmt_bytes(st.mgc_gz_bytes),
+                );
+                manifest_entries.push(PackManifestEntry {
+                    id: spec.id.clone(),
+                    label: spec.label.clone(),
+                    file: fname,
+                    schema: schema_str.into(),
+                    level: spec.level.schema_level_str().into(),
+                    source_tolerance_m: tol,
+                    recommended_cell_deg: cell,
+                    profiles: spec.profiles.clone(),
+                    inputs: p_inputs,
+                    export_stats: None,
+                    estimated_mgc_stats: Some(st),
+                });
+            }
+        }
     }
 
     let manifest = PackManifest {
+        schema: 1,
         generated_at: utc_now_rfc3339(),
+        generator: format!("osm-data-handler {TOOL_VERSION}"),
+        license: "ODbL-1.0".into(),
+        attribution: "© OpenStreetMap contributors".into(),
+        snapshot: global_snapshot,
         packs: manifest_entries,
     };
     let manifest_path = out_dir.join("manifest.json");
@@ -1069,4 +1700,88 @@ fn utc_now_rfc3339() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_geofabrik_snapshot_date() {
+        assert_eq!(
+            parse_snapshot_from_pbf_name("asia/japan/japan-261209.osm.pbf").as_deref(),
+            Some("2026-12-09")
+        );
+        assert_eq!(
+            parse_snapshot_from_pbf_name("asia/japan/japan-latest.osm.pbf"),
+            None
+        );
+    }
+
+    #[test]
+    fn builds_neutral_mgc_v1_properties_with_parents_and_flags() {
+        let country = json!({
+            "level": "country",
+            "admin_level": 2,
+            "osm_id": 2067731,
+            "name": "ประเทศไทย",
+            "name_en": "Thailand",
+            "name_ja": "タイ王国",
+            "country": "ประเทศไทย",
+            "iso3166_1": "TH"
+        });
+        let pref = json!({
+            "level": "prefecture",
+            "admin_level": 4,
+            "osm_id": 92277,
+            "name": "กรุงเทพมหานคร",
+            "name_en": "Bangkok",
+            "name_ja": "バンコク",
+            "country": "ประเทศไทย",
+            "prefecture": "กรุงเทพมหานคร",
+            "pref_code": "TH-10",
+            "iso3166_1": "TH",
+            "iso3166_2": "TH-10"
+        });
+        let muni = json!({
+            "level": "municipality",
+            "admin_level": 6,
+            "osm_id": 3147280,
+            "name": "เขตคลองสาน",
+            "name_en": "Khlong San District",
+            "name_ja": null,
+            "country": "ประเทศไทย",
+            "prefecture": "กรุงเทพมหานคร",
+            "pref_code": "TH-10",
+            "iso3166_1": "TH",
+            "iso3166_2": "TH-10",
+            "wikidata": "Q1019456",
+            "flags": ["maritime"]
+        });
+
+        let catalog = NameCatalog::from_props(&[country, pref, muni.clone()]);
+        let (props, code, _, _) = build_mgc_v1_properties(
+            &muni,
+            &catalog,
+            DisplayLang::Ja,
+            false,
+            PackLevel::Municipality,
+            true,
+        );
+        assert_eq!(code, "TH:3147280");
+        assert_eq!(props["code"], "TH:3147280");
+        assert_eq!(props["country"], "TH");
+        assert_eq!(props["level"], "admin2");
+        assert_eq!(props["admin1_code"], "TH-10");
+        assert_eq!(props["names"]["local"], "เขตคลองสาน");
+        assert_eq!(props["names"]["en"], "Khlong San District");
+        assert!(props["names"].get("ja").is_none());
+        assert_eq!(props["parents"]["country"]["names"]["ja"], "タイ王国");
+        assert_eq!(props["parents"]["admin1"]["names"]["ja"], "バンコク");
+        assert_eq!(props["source_id"]["osm_relation"], 3147280);
+        assert_eq!(props["source_id"]["wikidata"], "Q1019456");
+        assert_eq!(props["native_level"], 6);
+        assert_eq!(props["flags"][0], "maritime");
+        assert_eq!(props["N03_007"], "TH:3147280");
+    }
 }

@@ -259,6 +259,61 @@ pub struct FeatureProperties {
     pub iso3166_2: Option<String>,
     pub osm_ref: Option<String>,
     pub wikidata: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+}
+
+fn relation_flags(
+    r: &AdminRelation,
+    maritime_ways: &FxHashSet<i64>,
+    disputed_ways: &FxHashSet<i64>,
+) -> Vec<String> {
+    let mut is_maritime = tag(r, "maritime") == Some("yes")
+        || matches!(
+            tag(r, "border_type"),
+            Some("territorial" | "baseline" | "maritime")
+        );
+    let mut is_disputed = tag(r, "disputed") == Some("yes")
+        || tag(r, "border_type") == Some("disputed")
+        || r.tags.contains_key("disputed_by");
+
+    for m in &r.way_members {
+        if !matches!(m.role.as_str(), "outer" | "inner" | "") {
+            continue;
+        }
+        if !is_maritime && maritime_ways.contains(&m.way_id) {
+            is_maritime = true;
+        }
+        if !is_disputed && disputed_ways.contains(&m.way_id) {
+            is_disputed = true;
+        }
+        if is_maritime && is_disputed {
+            break;
+        }
+    }
+
+    let mut flags = Vec::new();
+    if is_maritime {
+        flags.push("maritime".to_string());
+    }
+    if is_disputed {
+        flags.push("disputed".to_string());
+    }
+    flags
+}
+
+/// Build completed display name for Japanese designated-city wards (e.g. "Chuo Ward, Sapporo").
+fn compose_jp_ward_en(city_en: Option<&str>, ward_en: Option<&str>) -> Option<String> {
+    let w = ward_en?.trim();
+    if w.is_empty() {
+        return None;
+    }
+    if let Some(c) = city_en.map(str::trim).filter(|s| !s.is_empty()) {
+        if !w.to_lowercase().contains(&c.to_lowercase()) {
+            return Some(format!("{w}, {c}"));
+        }
+    }
+    Some(w.to_string())
 }
 
 struct OutputFeature {
@@ -579,11 +634,16 @@ pub fn extract_admin(
         "[2/4] Collecting {} referenced ways ...",
         needed_way_ids.len()
     );
-    let ways = collect_ways(pbf_path, &pass1.way_blob_indices, &needed_way_ids)?;
+    let collected_ways = collect_ways(pbf_path, &pass1.way_blob_indices, &needed_way_ids)?;
+    let ways = collected_ways.ways;
+    let maritime_ways = collected_ways.maritime_ways;
+    let disputed_ways = collected_ways.disputed_ways;
     eprintln!(
-        "      Collected {}/{} ways in {:.2}s",
+        "      Collected {}/{} ways (maritime={}, disputed={}) in {:.2}s",
         ways.len(),
         needed_way_ids.len(),
+        maritime_ways.len(),
+        disputed_ways.len(),
         t2.elapsed().as_secs_f64()
     );
 
@@ -967,6 +1027,7 @@ pub fn extract_admin(
                     iso3166_2: None,
                     osm_ref: tag(country_rel, "ref").map(str::to_string),
                     wikidata: tag(country_rel, "wikidata").map(str::to_string),
+                    flags: relation_flags(country_rel, &maritime_ways, &disputed_ways),
                 },
                 polygons: geom.polygons,
             });
@@ -999,6 +1060,7 @@ pub fn extract_admin(
         let osm_ref = tag(r, "ref").map(str::to_string);
         let al: u8 = r.admin_level.parse().unwrap_or(4);
         let has_children = admin1_child_counts.get(&r.id).copied().unwrap_or(0) > 0;
+        let a1_flags = relation_flags(r, &maritime_ways, &disputed_ways);
 
         if !has_children {
             // Single-tier special city / SAR (e.g. Sejong in KR, Macau in CN) -> also emit at municipality level
@@ -1025,6 +1087,7 @@ pub fn extract_admin(
                     iso3166_2: (!a1.iso3166_2.is_empty()).then(|| a1.iso3166_2.clone()),
                     osm_ref: osm_ref.clone(),
                     wikidata: tag(r, "wikidata").map(str::to_string),
+                    flags: a1_flags.clone(),
                 },
                 polygons: geom.polygons.clone(),
             });
@@ -1054,6 +1117,7 @@ pub fn extract_admin(
                 iso3166_2: (!a1.iso3166_2.is_empty()).then(|| a1.iso3166_2.clone()),
                 osm_ref,
                 wikidata: tag(r, "wikidata").map(str::to_string),
+                flags: a1_flags,
             },
             polygons: geom.polygons,
         });
@@ -1117,6 +1181,7 @@ pub fn extract_admin(
                                 .then(|| info.admin1.iso3166_2.clone()),
                             osm_ref,
                             wikidata: tag(r, "wikidata").map(str::to_string),
+                            flags: relation_flags(r, &maritime_ways, &disputed_ways),
                         },
                         polygons: geom.polygons,
                     });
@@ -1127,6 +1192,8 @@ pub fn extract_admin(
 
         if emit_wards {
             let parent_jis = jis5_from_ref(tag(r, "ref")).unwrap_or_default();
+            let city_en = tag(r, "name:en");
+            let city_ja = tag(r, "name:ja").unwrap_or(&name);
             if let Some(wards) = wards_by_city.get(&a2_id) {
                 for &wr in wards {
                     let Some(wgeom) = geom_map.remove(&wr.id) else {
@@ -1134,6 +1201,15 @@ pub fn extract_admin(
                     };
                     let ward_name = tag(wr, "name").unwrap_or("").to_string();
                     let full_name = format!("{name}{ward_name}");
+                    let full_name_ja = {
+                        let wj = tag(wr, "name:ja").unwrap_or(&ward_name);
+                        if wj.starts_with(city_ja) {
+                            wj.to_string()
+                        } else {
+                            format!("{city_ja}{wj}")
+                        }
+                    };
+                    let full_name_en = compose_jp_ward_en(city_en, tag(wr, "name:en"));
                     report_diag("municipality-L8", wr.id, &full_name, &wgeom);
                     if wgeom.polygons.is_empty() {
                         continue;
@@ -1156,8 +1232,8 @@ pub fn extract_admin(
                             admin_level: 8,
                             osm_id: wr.id,
                             name: full_name,
-                            name_en: tag(wr, "name:en").map(str::to_string),
-                            name_ja: tag(wr, "name:ja").map(str::to_string),
+                            name_en: full_name_en,
+                            name_ja: Some(full_name_ja),
                             country: country_name.clone(),
                             prefecture: Some(info.admin1.name.clone()),
                             city: Some(name.clone()),
@@ -1169,6 +1245,7 @@ pub fn extract_admin(
                                 .then(|| info.admin1.iso3166_2.clone()),
                             osm_ref: w_ref,
                             wikidata: tag(wr, "wikidata").map(str::to_string),
+                            flags: relation_flags(wr, &maritime_ways, &disputed_ways),
                         },
                         polygons: wgeom.polygons,
                     });

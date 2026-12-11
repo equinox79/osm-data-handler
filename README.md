@@ -140,42 +140,33 @@ cargo test
 
 ---
 
-### 4. 地域分割パック＆`mgc.bin` 互換エクスポート (`pack`)
+### 4. 中立 `mgc` 入力スキーマ v1 エクスポート (`pack`)
 
-デスクトップアプリや画像管理ソフト等への組み込みを想定し、**地域ごとの `municipality` パック**と**広域 `Admin1` コアパック**を生成します。`mgc-build` と同じ 7 セクション（`s_grid`・`s_blist`・`strings` 込み）のフル `mgc.bin` サイズも自動計測します。
+`mgc-build` 側との責任分界（取得・OSM 解釈・完成形名組立・フル解像度出力＝本ツール、簡略化・量子化・グリッド・`mgc.bin` ビルド＝`mgc-build`）に基づき、**1 ファイル 1 階層・フル解像度 (`source_tolerance_m = 0.0`, `1e-7` 度頂点一致)・`mgc` メタデータヘッダ付き**の GeoJSON パックと `manifest.json` を出力します。
 
 ```powershell
-# 全地域パック（50m vs 100m / cell_deg 比較 / Admin1 100・200・500m / 単一 vs 分割）のフルベンチマーク
+# 中立スキーマ v1（フル解像度、既定）で全パック＋manifest.json を出力
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\mgc-v1
+
+# 特定パックのみ出力（例: 日本 Admin2 とアジア Admin1 コア）
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\mgc-v1 --packs jp,asia-admin1
+
+# 純粋スキーマ v1 のみ（N03_* 互換フィールドを省く）
+.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\mgc-v1 --mgc-compat false
+
+# （事前検討・参考用）mgc.bin 推定サイズベンチマーク（正式ビルド・統計は mgc-build を正とします）
 .\target\release\osm-data-handler.exe pack --raw-dir output\raw --compare --lang ja
-
-# 全 8 パック（mgc-build 互換 GeoJSON）＋ manifest.json を一括出力
-.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\packs --lang ja
-
-# 特定パックのみ条件指定で出力（例: asia-admin1 を cell_deg=0.25° で生成）
-.\target\release\osm-data-handler.exe pack --raw-dir output\raw --out-dir output\packs `
-  --packs asia-admin1 --tol 200 --cell-deg 0.25 --lang ja
 ```
 
 主なオプション:
-- `--packs <all|id,...>`: 対象パック（`jp`, `asia-east`, `asia-se`, `asia-south`, `asia-central`, `asia-west`, `ru-fe`, `asia-admin1`）
-- `--lang <ja|en|native>`（既定: `ja`）: 表示名解決の優先順（`ja`: `name_ja → name_en → name`、`en`: `name_en → name`）
-- `--mgc-compat <true|false>`（既定: `true`）: `mgc-build` へ直接投入できる `N03_007` / `N03_001` / `N03_004` を付与
-- `--tol <m>` / `--cell-deg <deg>`: 許容誤差・グリッド解像度のグローバル上書き
+- `--schema <mgc-v1|legacy>`（既定: `mgc-v1`）: 中立入力スキーマ v1（フル解像度既定）または旧形式
+- `--packs <all|id,...>`: 対象パック（`jp`, `asia-east`, `asia-se`, `asia-south`, `asia-central`, `asia-west`, `ru-fe`, `asia-admin1`, `asia-country`）
+- `--geofabrik-dir <DIR>`: `_downloads.json` から入力 PBF のスナップショット日付・MD5 を自動記録（`GEOFABRIK_DIR` 対応）
+- `--mgc-compat <true|false>`（既定: `true`）: 移行期間中の互換用として `N03_007` / `N03_001` / `N03_004` を併記
+- `--tol <m>`: 既定 `0`（フル解像度）。正の値を明示したときのみ簡略化し、`mgc.source_tolerance_m` に記録
+- `--lang <ja|en|native>`（既定: `ja`）: `N03_*` 互換ラベルおよび `--schema legacy` / `--compare` 時の表示言語
 
-#### 組み込み向け地域パックの実測サイズ目安（全アジア 46 プロファイル）
-
-| パック ID | 対象 | 許容誤差 / `cell_deg` | Feature 数 | `mgc.bin` 全体 | `mgc.bin.gz` |
-|---|---|---:|---:|---:|---:|
-| **`jp`** | 日本 (Admin2) | `50m` / `0.05°` | 1,892 | **2.31 MiB** | **830.9 KiB** |
-| **`asia-admin1`** | アジア 45 カ国 (Admin1 コア) | `200m` / `0.25°` | 929 | **2.12 MiB** | **1.31 MiB** |
-| `asia-east` | 東アジア JP 除く (CN/KR/KP/TW/MN) | `100m` / `0.10°` | 4,017 | 4.79 MiB | 3.06 MiB |
-| `asia-se` | 東南アジア 11 カ国 | `100m` / `0.10°` | 6,709 | 4.07 MiB | 2.55 MiB |
-| `asia-south` | 南アジア 8 カ国 | `100m` / `0.10°` | 2,831 | 2.75 MiB | 1.74 MiB |
-| `asia-central` | 中央アジア 5 カ国 | `100m` / `0.10°` | 601 | 945.4 KiB | 456.5 KiB |
-| `asia-west` | 西アジア・中東・コーカサス 15 カ国 | `100m` / `0.10°` | 1,911 | 1.37 MiB | 761.7 KiB |
-| `ru-fe` | ロシア極東連邦管区 | `100m` / `0.25°` | 174 | 1.47 MiB | 599.6 KiB |
-
-*(参考: `jp` + `asia-admin1 (0.25°)` の標準同梱セットは非圧縮 **4.43 MiB** / gzip **2.14 MiB**)*
+*(注: `--compare` および `sim` の `mgc.bin` サイズ試算は事前検討用の推定値であり、最終的な簡略化・`border_m`・バイナリ生成の正は `mgc-build` です)*
 
 ---
 
@@ -218,17 +209,24 @@ cargo test
 | `iso3166_2` | ISO 3166-2 コード | `"JP-01"`, `"TH-10"` |
 | `osm_ref` | OSM の生の `ref` タグ | `"012025"` |
 | `wikidata` | Wikidata QID | `"Q1079635"` |
+| `flags` | OSM タグから自動検出した属性フラグ（空時は省略） | `["maritime"]`, `["disputed"]` |
 
-### `pack` 追加プロパティ（表示名解決＋`mgc-build` 互換）
+### 中立 `mgc` 入力スキーマ v1 (`pack --schema mgc-v1`)
 
-| プロパティ | 内容 | 例（`--lang ja` 時） |
+ファイル先頭に外部メンバー `"mgc"`（`schema: 1`, `source`, `snapshot`, `license`, `attribution`, `level`, `source_tolerance_m`, `generator`）を付与し、1 ファイル 1 階層・フル解像度（既定）で出力します。
+
+| プロパティ | 内容 | 例 |
 |---|---|---|
-| `display_country` | 言語解決済みの国名 | `"タイ王国"`, `"日本"` |
-| `display_prefecture` | 言語解決済みの都道府県/州名 | `"バンコク"`, `"東京都"` |
-| `display_name` | 言語解決済みの表示名 | `"Khlong San District"`, `"横浜市中区"` |
-| `N03_007` | `mgc-build` 互換の一意コード | `"13101"`, `"TH:3147280"` |
-| `N03_001` | `mgc-build` 互換の上位ラベル | `"東京都"`, `"タイ王国 / バンコク"` |
-| `N03_004` | `mgc-build` 互換の自治体名 | `"千代田区"`, `"Khlong San District"` |
+| `code` | ファイル内・パック横断で一意な ID（日本は 5 桁 JIS 優先、その他は `{ISO}:{osm_id}`） | `"13101"`, `"JP:4134315"`, `"TH:3147280"` |
+| `country` | ISO 3166-1 alpha-2 国コード | `"JP"`, `"TH"` |
+| `level` | 階層（`mgc.level` と一致） | `"country"` / `"admin1"` / `"admin2"` |
+| `admin1_code` | ISO 3166-2 コード（判明時） | `"JP-01"`, `"TH-10"` |
+| `names` | 表示用完成形の多言語名（`local` 必須、`en`/`ja` は存在時のみ） | `{"local":"札幌市中央区","en":"Chuo Ward, Sapporo","ja":"札幌市中央区"}` |
+| `parents` | 上位階層の多言語名（`country`, `admin1`） | `{"country":{"names":{...}},"admin1":{"names":{...}}}` |
+| `source_id` | 取得元 ID 群 | `{"osm_relation":3147280,"wikidata":"Q1019456"}` |
+| `native_level` | OSM の `admin_level` | `6`, `8` |
+| `flags` | 補足フラグ（空時は省略） | `["maritime"]`, `["disputed"]` |
+| `N03_007` / `N03_001` / `N03_004` | 現行 `mgc-build` 互換用（`--mgc-compat false` で省略可） | `"TH:3147280"`, `"タイ王国 / バンコク"`, `"Khlong San District"` |
 
 ---
 

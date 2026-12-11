@@ -10,9 +10,10 @@ use admin::{extract_admin, merge_geojson_files, CountryProfile, ExtractOptions, 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use geofabrik::{run_geofabrik, GeofabrikCommand, DEFAULT_GEOFABRIK_DIR};
-use pack::{run_pack_cli, DisplayLang, PackCliOptions};
+use pack::{run_pack_cli, DisplayLang, PackCliOptions, PackSchema};
 use pbf::scan_admin_relations;
 use polygon::{point_in_multipolygon, MultiPolygon};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use simplify::{run_sim_cli, LevelTolerances, SimCliOptions};
 use std::collections::BTreeMap;
@@ -156,32 +157,41 @@ enum Commands {
         #[arg(long)]
         export_tol: Option<f64>,
     },
-    /// Build & benchmark regional mgc.bin-compatible packs (display-language resolution, Admin1 core pack, full mgc.bin size estimation)
+    /// Export regional packs in neutral `mgc` schema v1 (full-res by default) or run pre-build size benchmark (`--compare`)
     Pack {
         /// Directory containing raw per-profile GeoJSON files (`<iso>-admin-3levels.geojson`)
         #[arg(long, default_value = "output/raw")]
         raw_dir: PathBuf,
-        /// Directory to export simplified pack GeoJSONs + manifest.json (omitted when using --compare)
+        /// Geofabrik directory (reads `_downloads.json` for snapshot/MD5 provenance; honors GEOFABRIK_DIR)
+        #[arg(long, default_value = DEFAULT_GEOFABRIK_DIR)]
+        geofabrik_dir: PathBuf,
+        /// Directory to export pack GeoJSONs + manifest.json (omitted when using --compare)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
-        /// Comma-separated pack IDs to build (`all`, or subset of: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1)
+        /// Comma-separated pack IDs (`all`, or subset of: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1, asia-country)
         #[arg(long, default_value = "all")]
         packs: String,
-        /// Display language fallback order (`ja`: name_ja->name_en->name, `en`: name_en->name, `native`: name)
+        /// Output schema (`mgc-v1`: neutral schema v1 full-res by default, `legacy`: flat simplified format)
+        #[arg(long, value_enum, default_value_t = PackSchema::MgcV1)]
+        schema: PackSchema,
+        /// Display language fallback order for legacy / N03_* compatibility labels (`ja`, `en`, `native`)
         #[arg(long, value_enum, default_value_t = DisplayLang::Ja)]
         lang: DisplayLang,
-        /// Include N03_007 / N03_001 / N03_004 compatibility fields for direct `mgc-build` ingestion
+        /// Include N03_007 / N03_001 / N03_004 compatibility fields alongside neutral schema v1
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         mgc_compat: bool,
-        /// Benchmark mode: compare 50m vs 100m, cell_deg 0.05 vs 0.10, monolithic vs regional packs, and Admin1 100/200/500m
+        /// Benchmark mode: estimate mgc.bin sizes across 50m/100m, cell_deg, Admin1, and monolithic vs regional
         #[arg(long, default_value_t = false)]
         compare: bool,
-        /// Optional global simplification tolerance override in meters
+        /// Optional simplification tolerance in meters (mgc-v1 defaults to 0 = full resolution; >0 simplifies and sets source_tolerance_m)
         #[arg(long)]
         tol: Option<f64>,
-        /// Optional global grid cell_deg override
+        /// Optional grid cell_deg override (recorded as recommended_cell_deg)
         #[arg(long)]
         cell_deg: Option<f64>,
+        /// Override snapshot date (YYYY-MM-DD) recorded in `mgc.snapshot` and `manifest.json`
+        #[arg(long)]
+        snapshot: Option<String>,
     },
     /// Search, download, and manage OSM PBF files from Geofabrik (mirroring Geofabrik folder hierarchy)
     #[command(alias = "gf")]
@@ -327,23 +337,30 @@ fn main() -> Result<()> {
         }
         Commands::Pack {
             raw_dir,
+            geofabrik_dir,
             out_dir,
             packs,
+            schema,
             lang,
             mgc_compat,
             compare,
             tol,
             cell_deg,
+            snapshot,
         } => {
+            let gf_dir = resolve_geofabrik_dir(geofabrik_dir);
             run_pack_cli(PackCliOptions {
                 raw_dir,
+                geofabrik_dir: gf_dir.exists().then_some(gf_dir),
                 out_dir,
                 packs_filter: packs,
+                schema,
                 lang,
                 mgc_compat,
                 compare,
                 tol_override: tol,
                 cell_override: cell_deg,
+                snapshot_override: snapshot,
             })?;
         }
         Commands::Geofabrik { dir, action } => {
@@ -625,7 +642,7 @@ fn parse_geom(g: &Value) -> MultiPolygon {
     }
 }
 
-fn verify_geojson(path: &PathBuf) -> Result<()> {
+fn verify_geojson(path: &Path) -> Result<()> {
     let test_points: &[(&str, f64, f64)] = &[
         ("東京駅 (日本)", 35.681236, 139.767125),
         ("横浜市中区 (日本)", 35.443708, 139.638026),
@@ -670,14 +687,37 @@ fn verify_geojson(path: &PathBuf) -> Result<()> {
     let mut hits: Vec<Vec<(String, u8, String)>> = vec![Vec::new(); test_points.len()];
     let mut level_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut country_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut flag_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut mgc_header: Option<Value> = None;
+    let mut seen_codes: FxHashSet<String> = FxHashSet::default();
+    let mut dup_codes = 0usize;
+    let mut empty_names = 0usize;
+    let mut empty_geoms = 0usize;
+    let mut unclosed_rings = 0usize;
+    let mut degenerate_rings = 0usize;
+    let mut antimeridian_feats = 0usize;
     let mut total = 0usize;
+
+    // Shared-border 1e-7 deg exact edge sharing check (undirected edge -> use count)
+    type EdgeKey = ((i64, i64), (i64, i64));
+    let mut edge_counts: FxHashMap<EdgeKey, u32> = FxHashMap::default();
+    let key_of =
+        |p: (f64, f64)| -> (i64, i64) { ((p.0 * 1e7).round() as i64, (p.1 * 1e7).round() as i64) };
 
     let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
     let reader = BufReader::with_capacity(4 * 1024 * 1024, file);
 
-    for line_res in reader.lines() {
+    for (line_idx, line_res) in reader.lines().enumerate() {
         let line = line_res?;
         let trimmed = line.trim();
+        if line_idx == 0 && trimmed.contains("\"mgc\":") {
+            let candidate = format!("{trimmed}]}}");
+            if let Ok(v) = serde_json::from_str::<Value>(&candidate) {
+                if let Some(m) = v.get("mgc") {
+                    mgc_header = Some(m.clone());
+                }
+            }
+        }
         if !trimmed.starts_with("{\"type\":\"Feature\"") {
             continue;
         }
@@ -686,16 +726,80 @@ fn verify_geojson(path: &PathBuf) -> Result<()> {
         total += 1;
 
         let props = &feat["properties"];
+        let is_v1 = props.get("names").and_then(Value::as_object).is_some();
         let level = props["level"].as_str().unwrap_or("").to_string();
-        let admin_level = props["admin_level"].as_u64().unwrap_or(0) as u8;
-        let name = props["name"].as_str().unwrap_or("").to_string();
-        let name_ja = props["name_ja"].as_str().unwrap_or("");
-        let iso1 = props["iso3166_1"].as_str().unwrap_or("?").to_string();
-        let pref = props["prefecture"].as_str().unwrap_or("");
+        let admin_level = if is_v1 {
+            props["native_level"].as_u64().unwrap_or(0) as u8
+        } else {
+            props["admin_level"].as_u64().unwrap_or(0) as u8
+        };
+        let (name, name_ja, iso1, pref) = if is_v1 {
+            let local = props["names"]["local"].as_str().unwrap_or("").to_string();
+            let ja = props["names"]["ja"].as_str().unwrap_or("").to_string();
+            let iso = props["country"].as_str().unwrap_or("?").to_string();
+            let p_ja = props["parents"]["admin1"]["names"]["ja"]
+                .as_str()
+                .or_else(|| props["parents"]["admin1"]["names"]["en"].as_str())
+                .or_else(|| props["parents"]["admin1"]["names"]["local"].as_str())
+                .unwrap_or("")
+                .to_string();
+            (local, ja, iso, p_ja)
+        } else {
+            let local = props["name"].as_str().unwrap_or("").to_string();
+            let ja = props["name_ja"].as_str().unwrap_or("").to_string();
+            let iso = props["iso3166_1"].as_str().unwrap_or("?").to_string();
+            let p = props["prefecture"].as_str().unwrap_or("").to_string();
+            (local, ja, iso, p)
+        };
+
+        if let Some(code) = props.get("code").and_then(Value::as_str) {
+            if !seen_codes.insert(code.to_string()) {
+                dup_codes += 1;
+            }
+        }
+        if name.trim().is_empty() {
+            empty_names += 1;
+        }
+        if let Some(arr) = props.get("flags").and_then(Value::as_array) {
+            for f in arr.iter().filter_map(Value::as_str) {
+                *flag_counts.entry(f.to_string()).or_default() += 1;
+            }
+        }
         *level_counts.entry(level.clone()).or_default() += 1;
         *country_counts.entry(iso1).or_default() += 1;
 
         let mp = parse_geom(&feat["geometry"]);
+        if mp.is_empty() {
+            empty_geoms += 1;
+        }
+        let mut f_min_lon = f64::INFINITY;
+        let mut f_max_lon = f64::NEG_INFINITY;
+        for poly in &mp {
+            for ring in poly {
+                if ring.len() < 4 {
+                    degenerate_rings += 1;
+                }
+                if ring.first() != ring.last() {
+                    unclosed_rings += 1;
+                }
+                for &(lon, _) in ring {
+                    f_min_lon = f_min_lon.min(lon);
+                    f_max_lon = f_max_lon.max(lon);
+                }
+                for w in ring.windows(2) {
+                    let a = key_of(w[0]);
+                    let b = key_of(w[1]);
+                    if a != b {
+                        let ek = if a <= b { (a, b) } else { (b, a) };
+                        *edge_counts.entry(ek).or_default() += 1;
+                    }
+                }
+            }
+        }
+        if f_min_lon.is_finite() && (f_max_lon - f_min_lon) > 180.0 {
+            antimeridian_feats += 1;
+        }
+
         for (i, &(_, lat, lon)) in test_points.iter().enumerate() {
             if point_in_multipolygon((lon, lat), &mp) {
                 let disp = if !name_ja.is_empty() && name_ja != name {
@@ -703,21 +807,50 @@ fn verify_geojson(path: &PathBuf) -> Result<()> {
                 } else {
                     name.clone()
                 };
-                let label = if level == "municipality" && !pref.is_empty() {
-                    format!("{pref} / {disp}")
-                } else {
-                    disp
-                };
+                let label =
+                    if matches!(level.as_str(), "municipality" | "admin2") && !pref.is_empty() {
+                        format!("{pref} / {disp}")
+                    } else {
+                        disp
+                    };
                 hits[i].push((level.clone(), admin_level, label));
             }
         }
     }
 
+    let total_edges = edge_counts.len();
+    let shared_edges = edge_counts.values().filter(|&&c| c >= 2).count();
+    let shared_pct = if total_edges > 0 {
+        shared_edges as f64 * 100.0 / total_edges as f64
+    } else {
+        0.0
+    };
+
+    if let Some(hdr) = mgc_header {
+        println!(
+            "Schema mgc v{} header: level={}, source_tolerance_m={}, snapshot={}, license={}, generator={}",
+            hdr["schema"],
+            hdr["level"].as_str().unwrap_or("-"),
+            hdr["source_tolerance_m"],
+            hdr["snapshot"].as_str().unwrap_or("-"),
+            hdr["license"].as_str().unwrap_or("-"),
+            hdr["generator"].as_str().unwrap_or("-"),
+        );
+    }
     println!(
         "Verified {} valid GeoJSON features: {:?}",
         total, level_counts
     );
     println!("By ISO3166-1: {:?}", country_counts);
+    if !flag_counts.is_empty() {
+        println!("Flags: {:?}", flag_counts);
+    }
+    println!(
+        "Data Quality: dup_codes={dup_codes}, empty_names={empty_names}, empty_geoms={empty_geoms}, unclosed_rings={unclosed_rings}, degenerate_rings={degenerate_rings}, antimeridian_feats={antimeridian_feats}"
+    );
+    println!(
+        "Topology (1e-7 deg): total_unique_edges={total_edges}, shared_edges={shared_edges} ({shared_pct:.1}%)"
+    );
     println!("\n=== Point Lookup Check ===");
     for (i, &(desc, lat, lon)) in test_points.iter().enumerate() {
         if hits[i].is_empty() {
