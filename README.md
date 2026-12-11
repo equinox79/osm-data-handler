@@ -4,20 +4,81 @@ Geofabrik の OSM PBF ファイル（`.osm.pbf`）から、**国 (`country`)・�
 
 オフライン逆ジオコーダ（`mgc-micro-geocoder` / `mgc.bin` 形式など）向けのデータ生成から、ブラウザ上でのポリゴン検証まで一貫して行えます。
 
+![全アジア 3 階層行政界ポリゴン](docs/images/asia-coverage.png)
+
 ## 主な機能
 
 - **Geofabrik ダウンロード支援 (`geofabrik` / `gf`)**: サーバー負荷に配慮した単一ストリーム順次 DL（待機秒数・レジューム・MD5 自動検証・`_downloads.json` 記録・更新チェック）。
 - **高速 3 パス並列 PBF 抽出 (`extract` / `batch`)**: 全アジア 45 カ国＋ロシア極東の **46 プロファイル** に対応。`gcc-states`・`malaysia-singapore-brunei` などの複数国パックも自動展開。
 - **共有境界保持・階層別ポリゴン簡略化 (`sim`)**: 隣接ポリゴン間の隙間や重なりを出さない Douglas-Peucker 簡略化（量子化 `1e-4 deg ≈ 11.1m`）とサイズシミュレーション。
-- **`mgc.bin` 向け地域パック生成＆フルサイズ試算 (`pack`)**: 親階層からの日本語/英語表示名自動解決、`mgc-build` 互換プロパティ付与、`s_grid`・`s_blist`・文字列テーブルを含む実測 `mgc.bin` サイズ試算、アプリ組込用 `manifest.json` 出力。
+- **中立 `mgc` 入力スキーマ v1 エクスポート (`pack`)**: 1 ファイル 1 階層・フル解像度（`source_tolerance_m = 0.0`）・`names`/`parents`/`source_id`/`flags` 付き GeoJSON と `manifest.json` を出力（`--compare` で事前サイズ試算も可）。
 - **内蔵ブラウザ検証ビューア (`serve`)**: 3 階層表示切替、クリック／座標逆ジオコーディング、日英名検索、生頂点表示、リアルタイム簡略化シミュレータ＋地図重畳比較。
+
+### 処理パイプライン
+
+```mermaid
+flowchart LR
+    GF["Geofabrik PBF<br/>(gf download)"] --> EXT["3パス並列抽出<br/>(extract / batch)"]
+    EXT --> RAW["国別 3階層 GeoJSON<br/>(output/raw/)"]
+    RAW --> PACK["中立スキーマ v1 出力<br/>(pack --schema mgc-v1)"]
+    RAW --> SIM["共有境界保持 簡略化<br/>(sim / batch --merge-simplified)"]
+    PACK --> MGC["mgc-build<br/>(mgc.bin 生成)"]
+    SIM --> VIEW["ブラウザ検証ビューア<br/>(serve :8787)"]
+    PACK --> VER["データ品質・代表点検証<br/>(verify)"]
+```
+
+### 出力例（日本：政令指定都市の行政区分割）
+
+政令指定都市 20 市を行政区（`admin_level=8`, 171 区、2024 年再編後の浜松市 3 区を含む）単位で抽出し、共有境界を保ったまま簡略化した例です。
+
+![日本 3 階層ポリゴン（関東・東海・近畿 拡大）](docs/images/japan-kanto-tokai.png)
 
 ---
 
-## 動作環境・ビルド・テスト
+## 動作環境・インストール・ビルド
 
-- **Rust**: 1.75 以上（Windows / Linux / macOS 対応）
+- **Rust**: 1.75 以上（Windows / Linux / macOS 対応、純 Rust 構成のため C ライブラリ依存なし）
 - **`curl`**: `geofabrik` サブコマンドのダウンロード・更新チェックに使用（Windows では `curl.exe`、Linux / macOS では `curl` を自動選択）
+
+### WSL / Linux でのインストール
+
+純 Rust 構成（C ライブラリ依存なし・ビューア HTML も単一バイナリへ埋め込み済み）のため、前提パッケージと Rust を入れた上で `cargo install` するだけで `~/.cargo/bin/osm-data-handler` へ導入できます。
+
+```bash
+# 1. 前提パッケージ（Ubuntu / Debian 系・WSL 既定の場合）
+sudo apt update && sudo apt install -y build-essential curl git
+
+# 2. Rust 未導入の場合（Rust 1.75 以上）
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+# 3-A. GitHub から直接インストール（おすすめ）
+cargo install --git https://github.com/equinox79/osm-data-handler.git
+# ※ Private リポジトリ（SSH 鍵設定済み）の場合:
+# cargo install --git ssh://git@github.com/equinox79/osm-data-handler.git
+
+# 3-B. 手元に clone してインストールする場合
+git clone https://github.com/equinox79/osm-data-handler.git
+cd osm-data-handler
+cargo install --path .
+
+# 4. 動作確認
+osm-data-handler --help
+```
+
+#### WSL / Linux 利用時の Tips
+
+- **アップデート（最新版へ更新）**: `cargo install --git https://github.com/equinox79/osm-data-handler.git --force`（または `git pull && cargo install --path . --force`）で上書き更新できます。
+- **Windows 側の DL 済み PBF を共有する（二重 DL 回避）**: Windows 側に Geofabrik PBF を保存してある場合は、環境変数 `GEOFABRIK_DIR` に `/mnt/...` パスを設定すればそのまま参照できます（`~/.bashrc` や `~/.zshrc` に追記すると毎回指定不要です）。
+  ```bash
+  export GEOFABRIK_DIR="/mnt/d/data/geofabrik"
+  osm-data-handler gf list asia
+  ```
+- **WSL2 での処理速度を上げるコツ**: `/mnt/c` や `/mnt/d` 経由のファイル書き込みは WSL2 の仕様上遅くなりやすいため、ソースの clone 先や `--out-dir`（`output/raw` や `output/mgc-v1`）は **WSL 側のホーム配下（例: `~/work/osm-output`）** に置くと抽出・パック生成が大幅に高速になります。
+- **WSL2 から Windows ブラウザで検証ビューアを開く**: WSL2 内で `osm-data-handler serve <file.geojson> --port 8787` を起動すれば、WSL2 の自動ポート転送により Windows 側ブラウザからそのまま `http://127.0.0.1:8787/` で閲覧できます。
+- **PATH が通っていない場合**: `osm-data-handler: command not found` が出るときは `~/.bashrc`（または `~/.zshrc`）に `export PATH="$HOME/.cargo/bin:$PATH"` を追記して再読み込みしてください。
+
+### ローカルビルド・テスト（Windows / Linux / macOS 共通）
 
 ```powershell
 cargo build --release
