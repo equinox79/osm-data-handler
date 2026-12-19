@@ -837,6 +837,40 @@ fn url_to_local_path(base_dir: &Path, url: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
+/// Resolve local destination path, falling back to `rel_dir` + filename when Geofabrik redirects to a mirror host.
+fn resolve_dest_path(
+    base_dir: &Path,
+    rel_dir: Option<&str>,
+    dest_url: &str,
+    latest_url: &str,
+) -> Result<PathBuf> {
+    if dest_url.starts_with(GEOFABRIK_BASE_URL) {
+        return url_to_local_path(base_dir, dest_url);
+    }
+    let fname = dest_url
+        .split('?')
+        .next()
+        .unwrap_or(dest_url)
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .with_context(|| format!("Cannot extract filename from mirror URL: {dest_url}"))?;
+    let mut p = base_dir.to_path_buf();
+    if let Some(rel_dir) = rel_dir {
+        for seg in rel_dir.split('/') {
+            if !seg.is_empty() {
+                p.push(seg);
+            }
+        }
+    } else if let Ok(lp) = url_to_local_path(base_dir, latest_url) {
+        if let Some(parent) = lp.parent() {
+            p = parent.to_path_buf();
+        }
+    }
+    p.push(fname);
+    Ok(p)
+}
+
 fn fetch_remote_md5(final_url: &str, latest_url: &str) -> Option<String> {
     for candidate in [format!("{final_url}.md5"), format!("{latest_url}.md5")] {
         let out = Command::new(CURL_BIN)
@@ -902,7 +936,7 @@ fn cmd_download(
         } else {
             head.final_url.as_str()
         };
-        let dest_path = url_to_local_path(base_dir, dest_url)?;
+        let dest_path = resolve_dest_path(base_dir, entry.rel_dir().as_deref(), dest_url, latest_url)?;
 
         let size_str = head
             .content_length
