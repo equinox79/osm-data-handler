@@ -40,6 +40,8 @@ pub struct CountryProfile {
     pub admin1_subarea_only: bool,
     /// OSM admin_levels treated as Level 2 (municipality / district / county)
     pub admin2_levels: Vec<String>,
+    /// Additional OSM admin_levels included as Level 2 only when carrying an `ISO3166-2` tag (e.g. GB London/Metropolitan boroughs at L8)
+    pub admin2_iso2_levels: Vec<String>,
     /// Optional intermediate city level between Admin1 and Admin2 (e.g. L5 prefecture-level cities in China)
     pub intermediate_city_level: Option<String>,
     /// Enable Japan-specific designated-city L7->L8 ward splitting & JIS ref handling
@@ -57,6 +59,7 @@ impl CountryProfile {
             admin1_extra_iso2: vec![],
             admin1_subarea_only: false,
             admin2_levels: admin2.iter().map(|s| (*s).to_string()).collect(),
+            admin2_iso2_levels: vec![],
             intermediate_city_level: None,
             japan_mode: false,
         }
@@ -97,6 +100,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: true,
                 admin2_levels: vec!["6".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -228,6 +232,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: true,
                 admin2_levels: vec!["8".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -240,6 +245,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: false,
                 admin2_levels: vec!["8".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -252,6 +258,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: true,
                 admin2_levels: vec![],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -264,6 +271,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: false,
                 admin2_levels: vec!["8".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -277,6 +285,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: false,
                 admin2_levels: vec!["6".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -289,6 +298,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: false,
                 admin2_levels: vec!["6".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -301,6 +311,7 @@ impl CountryProfile {
                 admin1_extra_iso2: vec![],
                 admin1_subarea_only: true,
                 admin2_levels: vec!["7".into()],
+                admin2_iso2_levels: vec![],
                 intermediate_city_level: None,
                 japan_mode: false,
             },
@@ -308,7 +319,12 @@ impl CountryProfile {
             // Western Europe
             "FR" | "FRANCE" => Self::standard("FR", &["6"]),
             "DE" | "GERMANY" => Self::standard("DE", &["6"]),
-            "GB" | "UNITED-KINGDOM" => Self::standard("GB", &["6"]),
+            // United Kingdom: L6 counties/unitary authorities + L7 Northern Ireland districts + L8 ISO3166-2 London & Metropolitan boroughs
+            "GB" | "UNITED-KINGDOM" => {
+                let mut p = Self::standard("GB", &["6", "7"]);
+                p.admin2_iso2_levels = vec!["8".into()];
+                p
+            }
             "IE" | "IRELAND" | "IRELAND-AND-NORTHERN-IRELAND" => {
                 let mut p = Self::standard("IE", &["6"]);
                 p.admin1_levels = vec!["5".into()];
@@ -371,10 +387,14 @@ impl CountryProfile {
                 p.admin1_levels = vec!["5".into()];
                 p
             }
-            "MT" | "MALTA" => Self::standard("MT", &["8"]),
+            "MT" | "MALTA" => {
+                let mut p = Self::standard("MT", &["8"]);
+                p.admin1_levels = vec!["7".into()];
+                p
+            }
             "CY" | "CYPRUS" => {
                 let mut p = Self::standard("CY", &["8"]);
-                p.admin1_levels = vec!["6".into()];
+                p.admin1_levels = vec!["5".into()];
                 p
             }
             "TR" | "TURKEY" => Self::standard("TR", &["6"]),
@@ -413,11 +433,7 @@ impl CountryProfile {
             }
             // Central / Eastern Europe & Balkans
             "PL" | "POLAND" => Self::standard("PL", &["6"]),
-            "CZ" | "CZECH-REPUBLIC" | "CZECHIA" => {
-                let mut p = Self::standard("CZ", &["7"]);
-                p.admin1_levels = vec!["6".into()];
-                p
-            }
+            "CZ" | "CZECH-REPUBLIC" | "CZECHIA" => Self::standard("CZ", &["5"]),
             "SK" | "SLOVAKIA" => Self::standard("SK", &["6"]),
             "HU" | "HUNGARY" => {
                 let mut p = Self::standard("HU", &["7"]);
@@ -425,22 +441,20 @@ impl CountryProfile {
                 p
             }
             "RO" | "ROMANIA" => Self::standard("RO", &["6"]),
-            "BG" | "BULGARIA" => Self::standard("BG", &["6"]),
+            "BG" | "BULGARIA" => Self::standard("BG", &["5"]),
             "UA" | "UKRAINE" => Self::standard("UA", &["6"]),
             "BY" | "BELARUS" => Self::standard("BY", &["6"]),
             "MD" | "MOLDOVA" => Self::standard("MD", &["6"]),
-            "HR" | "CROATIA" => {
-                let mut p = Self::standard("HR", &["7"]);
-                p.admin1_levels = vec!["6".into()];
-                p
-            }
+            "HR" | "CROATIA" => Self::standard("HR", &["7"]),
+            // Slovenia: 212 municipalities at L8 as direct subareas of L2 (single-tier)
             "SI" | "SLOVENIA" => {
-                let mut p = Self::standard("SI", &["8"]);
-                p.admin1_levels = vec!["5".into()];
+                let mut p = Self::standard("SI", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p.admin1_subarea_only = true;
                 p
             }
             "RS" | "SERBIA" => {
-                let mut p = Self::standard("RS", &["7"]);
+                let mut p = Self::standard("RS", &["7", "8"]);
                 p.admin1_levels = vec!["6".into()];
                 p
             }
@@ -953,7 +967,12 @@ pub fn extract_admin(
             if r.way_members.is_empty() {
                 return false;
             }
-            if !prof.admin2_levels.iter().any(|l| l == &r.admin_level) {
+            let in_base = prof.admin2_levels.iter().any(|l| l == &r.admin_level);
+            let in_iso2 = !in_base
+                && prof.admin2_iso2_levels.iter().any(|l| l == &r.admin_level)
+                && tag(r, "ISO3166-2")
+                    .is_some_and(|v| v.starts_with(&format!("{}-", prof.iso1)));
+            if !in_base && !in_iso2 {
                 return false;
             }
             !is_descendant_of_foreign(r.id)
