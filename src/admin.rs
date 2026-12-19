@@ -323,6 +323,7 @@ impl CountryProfile {
             "LU" | "LUXEMBOURG" => {
                 let mut p = Self::standard("LU", &["8"]);
                 p.admin1_levels = vec!["6".into()];
+                p.admin1_subarea_only = true;
                 p
             }
             "CH" | "SWITZERLAND" => Self::standard("CH", &["6"]),
@@ -380,21 +381,28 @@ impl CountryProfile {
             // Northern Europe
             "SE" | "SWEDEN" => Self::standard("SE", &["7"]),
             "NO" | "NORWAY" => Self::standard("NO", &["7"]),
+            // Finland: 18 mainland regions at L4 + Åland (FI-01) at L3; municipalities at L8
             "FI" | "FINLAND" => {
                 let mut p = Self::standard("FI", &["8"]);
-                p.admin1_levels = vec!["6".into()];
+                p.admin1_extra_iso2 = vec!["FI-01".into()];
                 p
             }
             "DK" | "DENMARK" => Self::standard("DK", &["7"]),
-            "IS" | "ICELAND" => Self::standard("IS", &["6"]),
+            "IS" | "ICELAND" => {
+                let mut p = Self::standard("IS", &["6"]);
+                p.admin1_levels = vec!["5".into()];
+                p
+            }
             "EE" | "ESTONIA" => {
                 let mut p = Self::standard("EE", &["7"]);
                 p.admin1_levels = vec!["6".into()];
                 p
             }
+            // Latvia: 42+ municipalities/state cities at L5 as direct subareas of L2 (single-tier)
             "LV" | "LATVIA" => {
                 let mut p = Self::standard("LV", &[]);
-                p.admin1_levels = vec!["6".into()];
+                p.admin1_levels = vec!["5".into()];
+                p.admin1_subarea_only = true;
                 p
             }
             "LT" | "LITHUANIA" => Self::standard("LT", &["5"]),
