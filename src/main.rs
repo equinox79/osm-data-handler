@@ -168,7 +168,7 @@ enum Commands {
         /// Directory to export pack GeoJSONs + manifest.json (omitted when using --compare)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
-        /// Comma-separated pack IDs (`all`, or subset of: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1, asia-country)
+        /// Comma-separated pack IDs (`all`, `asia`, `oceania`, `europe`, or individual pack IDs)
         #[arg(long, default_value = "all")]
         packs: String,
         /// Output schema (`mgc-v1`: neutral schema v1 full-res by default, `legacy`: flat simplified format)
@@ -192,6 +192,9 @@ enum Commands {
         /// Override snapshot date (YYYY-MM-DD) recorded in `mgc.snapshot` and `manifest.json`
         #[arg(long)]
         snapshot: Option<String>,
+        /// Skip profiles whose raw GeoJSON is not yet extracted (useful for incremental regional builds)
+        #[arg(long, default_value_t = false)]
+        allow_partial: bool,
     },
     /// Search, download, and manage OSM PBF files from Geofabrik (mirroring Geofabrik folder hierarchy)
     #[command(alias = "gf")]
@@ -347,6 +350,7 @@ fn main() -> Result<()> {
             tol,
             cell_deg,
             snapshot,
+            allow_partial,
         } => {
             let gf_dir = resolve_geofabrik_dir(geofabrik_dir);
             run_pack_cli(PackCliOptions {
@@ -361,6 +365,7 @@ fn main() -> Result<()> {
                 tol_override: tol,
                 cell_override: cell_deg,
                 snapshot_override: snapshot,
+                allow_partial,
             })?;
         }
         Commands::Geofabrik { dir, action } => {
@@ -682,6 +687,20 @@ fn verify_geojson(path: &Path) -> Result<()> {
         ("テルアビブ (イスラエル)", 32.0853, 34.7818),
         ("バクー (アゼルバイジャン)", 40.4093, 49.8671),
         ("エレバン (アルメニア)", 40.1792, 44.4991),
+        // Australia & Oceania
+        ("シドニー (豪州)", -33.8688, 151.2093),
+        ("メルボルン (豪州)", -37.8136, 144.9631),
+        ("キャンベラ (豪州・ACT)", -35.2809, 149.1300),
+        ("オークランド (NZ)", -36.8485, 174.7633),
+        ("ウェリントン (NZ)", -41.2865, 174.7762),
+        ("ポートモレスビー (パプアニューギニア)", -9.4438, 147.1803),
+        ("スバ (フィジー)", -18.1416, 178.4419),
+        ("ハガニア (グアム)", 13.4757, 144.7489),
+        ("サイパン (北マリアナ諸島)", 15.1850, 145.7467),
+        ("パゴパゴ (米領サモア)", -14.2756, -170.7020),
+        ("ヌメア (ニューカレドニア)", -22.2758, 166.4580),
+        ("パペーテ (仏領ポリネシア)", -17.5516, -149.5585),
+        ("コロール (パラオ)", 7.3419, 134.4791),
     ];
 
     let mut hits: Vec<Vec<(String, u8, String)>> = vec![Vec::new(); test_points.len()];

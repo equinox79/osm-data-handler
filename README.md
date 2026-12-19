@@ -9,7 +9,7 @@ Geofabrik の OSM PBF ファイル（`.osm.pbf`）から、**国 (`country`)・�
 ## 主な機能
 
 - **Geofabrik ダウンロード支援 (`geofabrik` / `gf`)**: サーバー負荷に配慮した単一ストリーム順次 DL（待機秒数・レジューム・MD5 自動検証・`_downloads.json` 記録・更新チェック）。
-- **高速 3 パス並列 PBF 抽出 (`extract` / `batch`)**: 全アジア 45 カ国＋ロシア極東の **46 プロファイル** に対応。`gcc-states`・`malaysia-singapore-brunei` などの複数国パックも自動展開。
+- **高速 3 パス並列 PBF 抽出 (`extract` / `batch`)**: 全アジア 45 カ国＋ロシア極東＋全オセアニア 25 カ国・地域＋全欧州 49 カ国・地域の **120 プロファイル** に対応。`gcc-states`・`malaysia-singapore-brunei`・`american-oceania`・`guernsey-jersey` などの複数国・地域パックも自動展開。
 - **共有境界保持・階層別ポリゴン簡略化 (`sim`)**: 隣接ポリゴン間の隙間や重なりを出さない Douglas-Peucker 簡略化（量子化 `1e-4 deg ≈ 11.1m`）とサイズシミュレーション。
 - **中立 `mgc` 入力スキーマ v1 エクスポート (`pack`)**: 1 ファイル 1 階層・フル解像度（`source_tolerance_m = 0.0`）・`names`/`parents`/`source_id`/`flags` 付き GeoJSON と `manifest.json` を出力（`--compare` で事前サイズ試算も可）。
 - **内蔵ブラウザ検証ビューア (`serve`)**: 3 階層表示切替、クリック／座標逆ジオコーディング、日英名検索、生頂点表示、リアルタイム簡略化シミュレータ＋地図重畳比較。
@@ -170,12 +170,12 @@ cargo test
 # 複数 GeoJSON を 1 ファイルに結合（(level, osm_id) で重複除去）
 .\target\release\osm-data-handler.exe merge output\raw\jp-admin-3levels.geojson output\raw\kr-admin-3levels.geojson -o output\jp-kr.geojson
 
-# 抽出結果の妥当性確認（全アジア 38 都市での逆ジオコーディング）
+# 抽出結果の妥当性確認（全アジア 38 都市＋オセアニア 13 都市での逆ジオコーディング＋品質検査）
 .\target\release\osm-data-handler.exe verify output\asia-all-200-100-50m.geojson
 ```
 
 `extract` の主なオプション:
-- `--country <CODE>`: 国/地域プロファイル（例: `JP`, `CN`, `KR`, `TW`, `PH`, `TH`, `VN`, `ID`, `IN`, `SA`, `AE`, `RU-FE` 等 46 プロファイル）
+- `--country <CODE>`: 国/地域プロファイル（例: `JP`, `CN`, `KR`, `TW`, `PH`, `TH`, `VN`, `ID`, `IN`, `SA`, `AE`, `RU-FE`, `AU`, `NZ`, `PG`, `FJ`, `GU`, `NC`, `PF` 等 71 プロファイル）
 - `--admin1-levels` / `--admin2-levels`: OSM の `admin_level` をカンマ区切りで手動上書き（例: `--admin2-levels 7,8`）
 - `--ward-mode <wards|cities|both>`（日本向け、既定: `wards`）
   - `wards`: 政令指定都市（20 市）を行政区（`admin_level=8`、171 区）単位で出力
@@ -221,7 +221,8 @@ cargo test
 
 主なオプション:
 - `--schema <mgc-v1|legacy>`（既定: `mgc-v1`）: 中立入力スキーマ v1（フル解像度既定）または旧形式
-- `--packs <all|id,...>`: 対象パック（`jp`, `asia-east`, `asia-se`, `asia-south`, `asia-central`, `asia-west`, `ru-fe`, `asia-admin1`, `asia-country`）
+- `--packs <all|asia|oceania|europe|id,...>`: 対象パック（`jp`, `asia-*`, `ru-fe`, `oceania-*`, `europe-west`, `europe-south`, `europe-north`, `europe-east`, `europe-admin1`, `europe-country`）
+- `--allow-partial`: 未抽出のプロファイルをスキップして、抽出済みの国だけでパックを組み立てる（段階的な地域追加向け）
 - `--geofabrik-dir <DIR>`: `_downloads.json` から入力 PBF のスナップショット日付・MD5 を自動記録（`GEOFABRIK_DIR` 対応）
 - `--mgc-compat <true|false>`（既定: `true`）: 移行期間中の互換用として `N03_007` / `N03_001` / `N03_004` を併記
 - `--tol <m>`: 既定 `0`（フル解像度）。正の値を明示したときのみ簡略化し、`mgc.source_tolerance_m` に記録

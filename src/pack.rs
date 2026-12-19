@@ -71,13 +71,33 @@ pub struct PackSpec {
     pub cell_deg: f64,
 }
 
-pub fn asia_pack_presets() -> Vec<PackSpec> {
+pub fn regional_pack_presets() -> Vec<PackSpec> {
     let s = |arr: &[&str]| arr.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
     let asia_45 = s(&[
         "JP", "CN", "KR", "KP", "TW", "MN", "TH", "VN", "ID", "MY", "SG", "BN", "PH", "KH", "LA",
         "MM", "TL", "IN", "BD", "PK", "NP", "LK", "BT", "MV", "AF", "KZ", "UZ", "KG", "TJ", "TM",
         "IR", "IQ", "SA", "AE", "OM", "KW", "QA", "BH", "YE", "SY", "JO", "LB", "IL", "AM", "AZ",
     ]);
+    let oceania_islands = s(&[
+        "PG", "FJ", "SB", "VU", "TO", "WS", "FM", "MH", "KI", "PW", "NR", "TV", "CK", "NU", "TK",
+        "PN", "NC", "PF", "WF", "FR-CP", "GU", "MP", "AS",
+    ]);
+    let mut oceania_25 = s(&["AU", "NZ"]);
+    oceania_25.extend(oceania_islands.clone());
+    let europe_west = s(&[
+        "FR", "DE", "GB", "IE", "NL", "BE", "LU", "CH", "AT", "AD", "MC", "LI", "IM", "GG", "JE",
+    ]);
+    let europe_south = s(&["IT", "ES", "PT", "GR", "MT", "CY", "TR"]);
+    let europe_north = s(&["SE", "NO", "FI", "DK", "IS", "EE", "LV", "LT", "FO"]);
+    let europe_east = s(&[
+        "PL", "CZ", "SK", "HU", "RO", "BG", "UA", "BY", "MD", "HR", "SI", "RS", "BA", "ME", "AL",
+        "MK", "XK", "GE",
+    ]);
+    let mut europe_49 = Vec::new();
+    europe_49.extend(europe_west.clone());
+    europe_49.extend(europe_south.clone());
+    europe_49.extend(europe_north.clone());
+    europe_49.extend(europe_east.clone());
     vec![
         PackSpec {
             id: "jp".into(),
@@ -152,6 +172,88 @@ pub fn asia_pack_presets() -> Vec<PackSpec> {
             id: "asia-country".into(),
             label: "Asia 45 Countries (Country)".into(),
             profiles: asia_45,
+            level: PackLevel::Country,
+            tol_m: 200.0,
+            cell_deg: 0.25,
+        },
+        // --- Oceania ---
+        PackSpec {
+            id: "oceania-au-nz".into(),
+            label: "Australia & New Zealand (Admin2)".into(),
+            profiles: s(&["AU", "NZ"]),
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "oceania-islands".into(),
+            label: "Pacific Islands (Admin2)".into(),
+            profiles: oceania_islands,
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "oceania-admin1".into(),
+            label: "Oceania 25 Countries/Territories (Admin1 core)".into(),
+            profiles: oceania_25.clone(),
+            level: PackLevel::Admin1,
+            tol_m: 200.0,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "oceania-country".into(),
+            label: "Oceania 25 Countries/Territories (Country)".into(),
+            profiles: oceania_25,
+            level: PackLevel::Country,
+            tol_m: 200.0,
+            cell_deg: 0.25,
+        },
+        // --- Europe ---
+        PackSpec {
+            id: "europe-west".into(),
+            label: "Western Europe (Admin2)".into(),
+            profiles: europe_west,
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.10,
+        },
+        PackSpec {
+            id: "europe-south".into(),
+            label: "Southern Europe (Admin2)".into(),
+            profiles: europe_south,
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.10,
+        },
+        PackSpec {
+            id: "europe-north".into(),
+            label: "Northern Europe (Admin2)".into(),
+            profiles: europe_north,
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "europe-east".into(),
+            label: "Central & Eastern Europe (Admin2)".into(),
+            profiles: europe_east,
+            level: PackLevel::Municipality,
+            tol_m: 100.0,
+            cell_deg: 0.10,
+        },
+        PackSpec {
+            id: "europe-admin1".into(),
+            label: "Europe 49 Countries/Territories (Admin1 core)".into(),
+            profiles: europe_49.clone(),
+            level: PackLevel::Admin1,
+            tol_m: 200.0,
+            cell_deg: 0.25,
+        },
+        PackSpec {
+            id: "europe-country".into(),
+            label: "Europe 49 Countries/Territories (Country)".into(),
+            profiles: europe_49,
             level: PackLevel::Country,
             tol_m: 200.0,
             cell_deg: 0.25,
@@ -271,6 +373,79 @@ fn profile_to_geofabrik_id(code: &str) -> &'static str {
         "AM" => "asia/armenia",
         "AZ" => "asia/azerbaijan",
         "RU-FE" => "russia/far-eastern-fed-district",
+        // Australia & Oceania
+        "AU" => "australia-oceania/australia",
+        "NZ" => "australia-oceania/new-zealand",
+        "PG" => "australia-oceania/papua-new-guinea",
+        "FJ" => "australia-oceania/fiji",
+        "SB" => "australia-oceania/solomon-islands",
+        "VU" => "australia-oceania/vanuatu",
+        "TO" => "australia-oceania/tonga",
+        "WS" => "australia-oceania/samoa",
+        "FM" => "australia-oceania/micronesia",
+        "MH" => "australia-oceania/marshall-islands",
+        "KI" => "australia-oceania/kiribati",
+        "PW" => "australia-oceania/palau",
+        "NR" => "australia-oceania/nauru",
+        "TV" => "australia-oceania/tuvalu",
+        "CK" => "australia-oceania/cook-islands",
+        "NU" => "australia-oceania/niue",
+        "TK" => "australia-oceania/tokelau",
+        "PN" => "australia-oceania/pitcairn-islands",
+        "NC" => "australia-oceania/new-caledonia",
+        "PF" => "australia-oceania/polynesie-francaise",
+        "WF" => "australia-oceania/wallis-et-futuna",
+        "FR-CP" => "australia-oceania/ile-de-clipperton",
+        "GU" | "MP" | "AS" => "australia-oceania/american-oceania",
+        // Europe
+        "FR" => "europe/france",
+        "DE" => "europe/germany",
+        "GB" => "europe/united-kingdom",
+        "IE" => "europe/ireland-and-northern-ireland",
+        "NL" => "europe/netherlands",
+        "BE" => "europe/belgium",
+        "LU" => "europe/luxembourg",
+        "CH" => "europe/switzerland",
+        "AT" => "europe/austria",
+        "AD" => "europe/andorra",
+        "MC" => "europe/monaco",
+        "LI" => "europe/liechtenstein",
+        "IM" => "europe/isle-of-man",
+        "GG" | "JE" => "europe/guernsey-jersey",
+        "IT" => "europe/italy",
+        "ES" => "europe/spain",
+        "PT" => "europe/portugal",
+        "GR" => "europe/greece",
+        "MT" => "europe/malta",
+        "CY" => "europe/cyprus",
+        "TR" => "europe/turkey",
+        "SE" => "europe/sweden",
+        "NO" => "europe/norway",
+        "FI" => "europe/finland",
+        "DK" => "europe/denmark",
+        "IS" => "europe/iceland",
+        "EE" => "europe/estonia",
+        "LV" => "europe/latvia",
+        "LT" => "europe/lithuania",
+        "FO" => "europe/faroe-islands",
+        "PL" => "europe/poland",
+        "CZ" => "europe/czech-republic",
+        "SK" => "europe/slovakia",
+        "HU" => "europe/hungary",
+        "RO" => "europe/romania",
+        "BG" => "europe/bulgaria",
+        "UA" => "europe/ukraine",
+        "BY" => "europe/belarus",
+        "MD" => "europe/moldova",
+        "HR" => "europe/croatia",
+        "SI" => "europe/slovenia",
+        "RS" => "europe/serbia",
+        "BA" => "europe/bosnia-herzegovina",
+        "ME" => "europe/montenegro",
+        "AL" => "europe/albania",
+        "MK" => "europe/macedonia",
+        "XK" => "europe/kosovo",
+        "GE" => "europe/georgia",
         _ => "",
     }
 }
@@ -730,24 +905,31 @@ fn estimate_full_mgc_bin(
 }
 
 /// Load raw GeoJSONs for the requested profile codes from `raw_dir`.
+/// When `allow_partial` is true, missing profile files are skipped instead of erroring.
 fn load_profiles_raw(
     raw_dir: &Path,
     profiles: &[String],
-) -> Result<(Vec<Value>, Vec<MultiPolygon>)> {
+    allow_partial: bool,
+) -> Result<(Vec<Value>, Vec<MultiPolygon>, Vec<String>)> {
     let mut all_props = Vec::new();
     let mut all_geoms = Vec::new();
+    let mut loaded_profiles = Vec::new();
     let mut seen: FxHashSet<(String, i64)> = FxHashSet::default();
 
     for code in profiles {
         let fname = format!("{}-admin-3levels.geojson", code.to_lowercase());
         let path = raw_dir.join(&fname);
         if !path.exists() {
+            if allow_partial {
+                continue;
+            }
             bail!(
                 "Missing raw GeoJSON for profile {}: expected {}",
                 code,
                 path.display()
             );
         }
+        loaded_profiles.push(code.clone());
         let (props, geoms) = load_geojson_features(&path)?;
         for (p, g) in props.into_iter().zip(geoms) {
             let lvl = p["level"].as_str().unwrap_or("").to_string();
@@ -759,7 +941,7 @@ fn load_profiles_raw(
             all_geoms.push(g);
         }
     }
-    Ok((all_props, all_geoms))
+    Ok((all_props, all_geoms, loaded_profiles))
 }
 
 fn feature_code(raw: &Value, iso1: &str, osm_id: i64) -> String {
@@ -1010,6 +1192,7 @@ struct PreparedPack {
     sel_geoms: Vec<MultiPolygon>,
     enriched_props: Vec<Value>,
     mgc_meta: Vec<(String, String, String)>,
+    loaded_profiles: Vec<String>,
 }
 
 impl PreparedPack {
@@ -1025,8 +1208,10 @@ fn prepare_pack(
     schema: PackSchema,
     lang: DisplayLang,
     mgc_compat: bool,
+    allow_partial: bool,
 ) -> Result<PreparedPack> {
-    let (all_props, all_geoms) = load_profiles_raw(raw_dir, &spec.profiles)?;
+    let (all_props, all_geoms, loaded_profiles) =
+        load_profiles_raw(raw_dir, &spec.profiles, allow_partial)?;
     let catalog = NameCatalog::from_props(&all_props);
     let selected = select_feature_indices(&all_props, spec.level);
     let is_single_country = spec.profiles.len() == 1;
@@ -1063,6 +1248,7 @@ fn prepare_pack(
         sel_geoms,
         enriched_props: sel_props,
         mgc_meta,
+        loaded_profiles,
     })
 }
 
@@ -1287,22 +1473,45 @@ pub struct PackCliOptions {
     pub tol_override: Option<f64>,
     pub cell_override: Option<f64>,
     pub snapshot_override: Option<String>,
+    pub allow_partial: bool,
 }
 
 pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
     let t_all = Instant::now();
-    let presets = asia_pack_presets();
+    let presets = regional_pack_presets();
+
+    let is_oceania_pack = |id: &str| id.starts_with("oceania-");
+    let is_europe_pack = |id: &str| id.starts_with("europe-");
+    let is_asia_pack = |id: &str| !is_oceania_pack(id) && !is_europe_pack(id);
+    let has_any_raw = |p: &PackSpec| {
+        p.profiles.iter().any(|code| {
+            opts.raw_dir
+                .join(format!("{}-admin-3levels.geojson", code.to_lowercase()))
+                .exists()
+        })
+    };
 
     let selected: Vec<PackSpec> = if opts.packs_filter.eq_ignore_ascii_case("all") {
-        // Default `all` excludes `asia-country` in `--compare` to match the 8-pack benchmark, includes all in export
-        if opts.compare {
-            presets
-                .into_iter()
-                .filter(|p| p.id != "asia-country")
-                .collect()
-        } else {
-            presets
-        }
+        // Default `all` skips continents with no extracted raw files yet, and excludes `*-country` in `--compare`
+        presets
+            .into_iter()
+            .filter(|p| (!opts.compare || p.level != PackLevel::Country) && has_any_raw(p))
+            .collect()
+    } else if opts.packs_filter.eq_ignore_ascii_case("asia") {
+        presets
+            .into_iter()
+            .filter(|p| is_asia_pack(&p.id) && (!opts.compare || p.level != PackLevel::Country))
+            .collect()
+    } else if opts.packs_filter.eq_ignore_ascii_case("oceania") {
+        presets
+            .into_iter()
+            .filter(|p| is_oceania_pack(&p.id) && (!opts.compare || p.level != PackLevel::Country))
+            .collect()
+    } else if opts.packs_filter.eq_ignore_ascii_case("europe") {
+        presets
+            .into_iter()
+            .filter(|p| is_europe_pack(&p.id) && (!opts.compare || p.level != PackLevel::Country))
+            .collect()
     } else {
         let wanted: Vec<String> = opts
             .packs_filter
@@ -1316,7 +1525,7 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
             .collect();
         if v.is_empty() {
             bail!(
-                "No packs matched `{}`. Available: jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1, asia-country",
+                "No packs matched `{}`. Available: all, asia, oceania, europe, jp, asia-east, asia-se, asia-south, asia-central, asia-west, ru-fe, asia-admin1, asia-country, oceania-au-nz, oceania-islands, oceania-admin1, oceania-country, europe-west, europe-south, europe-north, europe-east, europe-admin1, europe-country",
                 opts.packs_filter
             );
         }
@@ -1351,7 +1560,17 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
         let mut sum_opt_gz = 0usize;
 
         for spec in &selected {
-            let prep = prepare_pack(&opts.raw_dir, spec, opts.schema, opts.lang, opts.mgc_compat)?;
+            let prep = prepare_pack(
+                &opts.raw_dir,
+                spec,
+                opts.schema,
+                opts.lang,
+                opts.mgc_compat,
+                opts.allow_partial,
+            )?;
+            if prep.enriched_props.is_empty() {
+                continue;
+            }
             let topo = prep.build_topology(&spec.id);
             let configs: Vec<(f64, f64)> = match spec.level {
                 PackLevel::Admin1 => {
@@ -1359,7 +1578,9 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                 }
                 PackLevel::Country => vec![(200.0, 0.25), (500.0, 0.25)],
                 _ if spec.id == "jp" => vec![(50.0, 0.05), (100.0, 0.05)],
-                _ if spec.id == "ru-fe" => vec![(100.0, 0.25), (200.0, 0.25)],
+                _ if spec.id == "ru-fe" || spec.id.starts_with("oceania-") => {
+                    vec![(100.0, 0.25), (200.0, 0.25)]
+                }
                 _ => vec![(50.0, 0.05), (50.0, 0.10), (100.0, 0.10)],
             };
 
@@ -1382,7 +1603,10 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                     fmt_bytes(st.mgc_gz_bytes),
                     fmt_bytes(st.geojson_bytes),
                 );
-                if spec.level == PackLevel::Municipality && spec.id != "ru-fe" {
+                if spec.level == PackLevel::Municipality
+                    && spec.id != "ru-fe"
+                    && !spec.id.starts_with("oceania-")
+                {
                     if (tol - 50.0).abs() < 0.1 && (cell - 0.10).abs() < 0.01 {
                         sum_50_mgc += st.mgc_total_bytes;
                         sum_50_gz += st.mgc_gz_bytes;
@@ -1407,11 +1631,13 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
             }
         }
 
-        if opts.packs_filter.eq_ignore_ascii_case("all") {
+        if opts.packs_filter.eq_ignore_ascii_case("all")
+            || opts.packs_filter.eq_ignore_ascii_case("asia")
+        {
             let asia45_spec = PackSpec {
                 id: "asia-45-mono".into(),
                 label: "Asia 45 Monolithic (Admin2)".into(),
-                profiles: asia_pack_presets()
+                profiles: regional_pack_presets()
                     .into_iter()
                     .find(|p| p.id == "asia-admin1")
                     .unwrap()
@@ -1426,6 +1652,7 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                 opts.schema,
                 opts.lang,
                 opts.mgc_compat,
+                opts.allow_partial,
             )?;
             let topo = prep.build_topology(&asia45_spec.id);
             println!("{}", "-".repeat(115));
@@ -1523,8 +1750,18 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
     let mut manifest_entries = Vec::new();
     for spec in &selected {
         let cell = opts.cell_override.unwrap_or(spec.cell_deg);
-        let prep = prepare_pack(&opts.raw_dir, spec, opts.schema, opts.lang, opts.mgc_compat)?;
-        let p_inputs = pack_input_pbfs(&spec.profiles, &all_inputs);
+        let prep = prepare_pack(
+            &opts.raw_dir,
+            spec,
+            opts.schema,
+            opts.lang,
+            opts.mgc_compat,
+            opts.allow_partial,
+        )?;
+        if prep.enriched_props.is_empty() {
+            continue;
+        }
+        let p_inputs = pack_input_pbfs(&prep.loaded_profiles, &all_inputs);
         let p_snapshot = opts
             .snapshot_override
             .clone()
@@ -1576,7 +1813,7 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                         level: lvl_str.into(),
                         source_tolerance_m: 0.0,
                         recommended_cell_deg: cell,
-                        profiles: spec.profiles.clone(),
+                        profiles: prep.loaded_profiles.clone(),
                         inputs: p_inputs,
                         export_stats: Some(st),
                         estimated_mgc_stats: None,
@@ -1611,7 +1848,7 @@ pub fn run_pack_cli(opts: PackCliOptions) -> Result<()> {
                         level: lvl_str.into(),
                         source_tolerance_m: tol,
                         recommended_cell_deg: cell,
-                        profiles: spec.profiles.clone(),
+                        profiles: prep.loaded_profiles.clone(),
                         inputs: p_inputs,
                         export_stats: None,
                         estimated_mgc_stats: Some(st),

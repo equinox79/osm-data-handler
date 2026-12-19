@@ -166,17 +166,318 @@ impl CountryProfile {
             "KW" | "KUWAIT" => Self::standard("KW", &["6"]),
             "QA" | "QATAR" => Self::standard("QA", &["6"]),
             "BH" | "BAHRAIN" => Self::standard("BH", &["6"]),
+            // --- Australia & Oceania (25 countries/territories across 23 Geofabrik PBFs) ---
+            // Australia: L4 states/territories (+ external territories CC/CX/HM/NF as subareas),
+            // L6 LGAs (601) + L7 ACT districts (24)
+            "AU" | "AUSTRALIA" => Self::standard("AU", &["6", "7"]),
+            "NZ" | "NEW-ZEALAND" => Self::standard("NZ", &["6"]),
+            "PG" | "PAPUA-NEW-GUINEA" => Self::standard("PG", &["5"]),
+            "FJ" | "FIJI" => Self::standard("FJ", &["6"]),
+            "SB" | "SOLOMON-ISLANDS" => Self::standard("SB", &["5"]),
+            "VU" | "VANUATU" => Self::standard("VU", &[]),
+            "TO" | "TONGA" => Self::standard("TO", &["5"]),
+            // Samoa: 11 official ISO3166-2 districts are direct L4 subareas of L2
+            "WS" | "SAMOA" => {
+                let mut p = Self::standard("WS", &[]);
+                p.admin1_subarea_only = true;
+                p
+            }
+            "FM" | "MICRONESIA" => Self::standard("FM", &["8"]),
+            "MH" | "MARSHALL-ISLANDS" => Self::standard("MH", &["8"]),
+            "KI" | "KIRIBATI" => Self::standard("KI", &["8"]),
+            "PW" | "PALAU" => Self::standard("PW", &[]),
+            // Nauru: 14 ISO3166-2 districts at L6 (single-tier)
+            "NR" | "NAURU" => {
+                let mut p = Self::standard("NR", &[]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            // Tuvalu: 8 ISO3166-2 island councils at L8 (single-tier)
+            "TV" | "TUVALU" => {
+                let mut p = Self::standard("TV", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p
+            }
+            "CK" | "COOK-ISLANDS" => Self::standard("CK", &["8"]),
+            // Niue: no Admin1; 13 villages at L8 via country containment
+            "NU" | "NIUE" => {
+                let mut p = Self::standard("NU", &["8"]);
+                p.admin1_levels = vec![];
+                p
+            }
+            // Tokelau: 3 atolls at L8 as direct subareas of L2 (single-tier)
+            "TK" | "TOKELAU" => {
+                let mut p = Self::standard("TK", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p.admin1_subarea_only = true;
+                p
+            }
+            // Pitcairn Islands: single-entity territory (L2 only -> auto-emitted as municipality too)
+            "PN" | "PITCAIRN-ISLANDS" => {
+                let mut p = Self::standard("PN", &[]);
+                p.admin1_levels = vec![];
+                p
+            }
+            // French Overseas Collectivities / Territories in Oceania (L3 carries ISO3166-1)
+            "NC" | "NEW-CALEDONIA" => Self {
+                code: "NC".into(),
+                iso1: "NC".into(),
+                country_rel_id: None,
+                country_admin_level: "3".into(),
+                admin1_levels: vec!["6".into()],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: true,
+                admin2_levels: vec!["8".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            "PF" | "POLYNESIE-FRANCAISE" | "FRENCH-POLYNESIA" => Self {
+                code: "PF".into(),
+                iso1: "PF".into(),
+                country_rel_id: None,
+                country_admin_level: "3".into(),
+                admin1_levels: vec!["6".into()],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: false,
+                admin2_levels: vec!["8".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            "WF" | "WALLIS-ET-FUTUNA" => Self {
+                code: "WF".into(),
+                iso1: "WF".into(),
+                country_rel_id: None,
+                country_admin_level: "3".into(),
+                admin1_levels: vec!["8".into()],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: true,
+                admin2_levels: vec![],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            "FR-CP" | "ILE-DE-CLIPPERTON" | "CLIPPERTON" => Self {
+                code: "FR-CP".into(),
+                iso1: "FR".into(),
+                country_rel_id: Some(2573009),
+                country_admin_level: "3".into(),
+                admin1_levels: vec![],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: false,
+                admin2_levels: vec!["8".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            // US Pacific Territories (american-oceania multi-territory PBF, L4 carries ISO3166-1)
+            "GU" | "GUAM" => Self {
+                code: "GU".into(),
+                iso1: "GU".into(),
+                country_rel_id: Some(306001),
+                country_admin_level: "4".into(),
+                admin1_levels: vec![],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: false,
+                admin2_levels: vec!["6".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            "MP" | "NORTHERN-MARIANA-ISLANDS" => Self {
+                code: "MP".into(),
+                iso1: "MP".into(),
+                country_rel_id: Some(306004),
+                country_admin_level: "4".into(),
+                admin1_levels: vec![],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: false,
+                admin2_levels: vec!["6".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            "AS" | "AMERICAN-SAMOA" => Self {
+                code: "AS".into(),
+                iso1: "AS".into(),
+                country_rel_id: Some(2177187),
+                country_admin_level: "4".into(),
+                admin1_levels: vec!["6".into()],
+                admin1_extra_iso2: vec![],
+                admin1_subarea_only: true,
+                admin2_levels: vec!["7".into()],
+                intermediate_city_level: None,
+                japan_mode: false,
+            },
+            // --- Europe (49 countries/territories across 48 Geofabrik PBFs) ---
+            // Western Europe
+            "FR" | "FRANCE" => Self::standard("FR", &["6"]),
+            "DE" | "GERMANY" => Self::standard("DE", &["6"]),
+            "GB" | "UNITED-KINGDOM" => Self::standard("GB", &["6"]),
+            "IE" | "IRELAND" | "IRELAND-AND-NORTHERN-IRELAND" => {
+                let mut p = Self::standard("IE", &["6"]);
+                p.admin1_levels = vec!["5".into()];
+                p
+            }
+            "NL" | "NETHERLANDS" => Self::standard("NL", &["8"]),
+            "BE" | "BELGIUM" => {
+                let mut p = Self::standard("BE", &["8"]);
+                p.intermediate_city_level = Some("6".into());
+                p
+            }
+            "LU" | "LUXEMBOURG" => {
+                let mut p = Self::standard("LU", &["8"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "CH" | "SWITZERLAND" => Self::standard("CH", &["6"]),
+            "AT" | "AUSTRIA" => Self::standard("AT", &["6"]),
+            "AD" | "ANDORRA" => {
+                let mut p = Self::standard("AD", &[]);
+                p.admin1_levels = vec!["7".into()];
+                p
+            }
+            "MC" | "MONACO" => {
+                let mut p = Self::standard("MC", &[]);
+                p.admin1_levels = vec![];
+                p
+            }
+            "LI" | "LIECHTENSTEIN" => {
+                let mut p = Self::standard("LI", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p
+            }
+            "IM" | "ISLE-OF-MAN" => {
+                let mut p = Self::standard("IM", &["8"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "GG" | "GUERNSEY" => {
+                let mut p = Self::standard("GG", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p
+            }
+            "JE" | "JERSEY" => {
+                let mut p = Self::standard("JE", &[]);
+                p.admin1_levels = vec!["8".into()];
+                p
+            }
+            // Southern Europe
+            "IT" | "ITALY" => Self::standard("IT", &["6"]),
+            "ES" | "SPAIN" => Self::standard("ES", &["6"]),
+            "PT" | "PORTUGAL" => {
+                let mut p = Self::standard("PT", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "GR" | "GREECE" => {
+                let mut p = Self::standard("GR", &["7"]);
+                p.admin1_levels = vec!["5".into()];
+                p
+            }
+            "MT" | "MALTA" => Self::standard("MT", &["8"]),
+            "CY" | "CYPRUS" => {
+                let mut p = Self::standard("CY", &["8"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "TR" | "TURKEY" => Self::standard("TR", &["6"]),
+            // Northern Europe
+            "SE" | "SWEDEN" => Self::standard("SE", &["7"]),
+            "NO" | "NORWAY" => Self::standard("NO", &["7"]),
+            "FI" | "FINLAND" => {
+                let mut p = Self::standard("FI", &["8"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "DK" | "DENMARK" => Self::standard("DK", &["7"]),
+            "IS" | "ICELAND" => Self::standard("IS", &["6"]),
+            "EE" | "ESTONIA" => {
+                let mut p = Self::standard("EE", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "LV" | "LATVIA" => {
+                let mut p = Self::standard("LV", &[]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "LT" | "LITHUANIA" => Self::standard("LT", &["5"]),
+            "FO" | "FAROE-ISLANDS" => {
+                let mut p = Self::standard("FO", &[]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            // Central / Eastern Europe & Balkans
+            "PL" | "POLAND" => Self::standard("PL", &["6"]),
+            "CZ" | "CZECH-REPUBLIC" | "CZECHIA" => {
+                let mut p = Self::standard("CZ", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "SK" | "SLOVAKIA" => Self::standard("SK", &["6"]),
+            "HU" | "HUNGARY" => {
+                let mut p = Self::standard("HU", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "RO" | "ROMANIA" => Self::standard("RO", &["6"]),
+            "BG" | "BULGARIA" => Self::standard("BG", &["6"]),
+            "UA" | "UKRAINE" => Self::standard("UA", &["6"]),
+            "BY" | "BELARUS" => Self::standard("BY", &["6"]),
+            "MD" | "MOLDOVA" => Self::standard("MD", &["6"]),
+            "HR" | "CROATIA" => {
+                let mut p = Self::standard("HR", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "SI" | "SLOVENIA" => {
+                let mut p = Self::standard("SI", &["8"]);
+                p.admin1_levels = vec!["5".into()];
+                p
+            }
+            "RS" | "SERBIA" => {
+                let mut p = Self::standard("RS", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "BA" | "BOSNIA-HERZEGOVINA" => Self::standard("BA", &["6"]),
+            "ME" | "MONTENEGRO" => {
+                let mut p = Self::standard("ME", &[]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "AL" | "ALBANIA" => {
+                let mut p = Self::standard("AL", &["7"]);
+                p.admin1_levels = vec!["6".into()];
+                p
+            }
+            "MK" | "MACEDONIA" | "NORTH-MACEDONIA" => Self::standard("MK", &["7"]),
+            "XK" | "KOSOVO" => Self::standard("XK", &["6"]),
+            "GE" | "GEORGIA" => Self::standard("GE", &["6"]),
             other => Self::standard(other, &["6"]),
         }
     }
 
     /// Infer one or more country profiles from a Geofabrik PBF path (handles multi-country packs too).
     pub fn infer_profiles_from_path(path: &Path) -> Vec<Self> {
-        let lower = path.to_string_lossy().to_lowercase();
+        let lower = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .to_lowercase();
+        // Avoid matching continent-wide or overlapping regional rollups
+        if lower.starts_with("australia-oceania")
+            || lower.starts_with("europe-")
+            || lower.starts_with("alps-")
+            || lower.starts_with("britain-and-ireland-")
+            || lower.starts_with("dach-")
+            || lower.starts_with("great-britain-")
+            || lower.starts_with("azores-")
+        {
+            return Vec::new();
+        }
         let multi: &[(&str, &[&str])] = &[
             ("gcc-states", &["SA", "AE", "OM", "KW", "QA", "BH"]),
             ("malaysia-singapore-brunei", &["MY", "SG", "BN"]),
             ("israel-and-palestine", &["IL"]),
+            ("american-oceania", &["GU", "MP", "AS"]),
+            ("guernsey-jersey", &["GG", "JE"]),
         ];
         for &(needle, codes) in multi {
             if lower.contains(needle) {
@@ -220,9 +521,84 @@ impl CountryProfile {
             ("uzbekistan", "UZ"),
             ("vietnam", "VN"),
             ("yemen", "YE"),
+            // Australia & Oceania
+            ("australia", "AU"),
+            ("new-zealand", "NZ"),
+            ("papua-new-guinea", "PG"),
+            ("fiji", "FJ"),
+            ("solomon-islands", "SB"),
+            ("vanuatu", "VU"),
+            ("tonga", "TO"),
+            ("samoa", "WS"),
+            ("micronesia", "FM"),
+            ("marshall-islands", "MH"),
+            ("kiribati", "KI"),
+            ("palau", "PW"),
+            ("nauru", "NR"),
+            ("tuvalu", "TV"),
+            ("cook-islands", "CK"),
+            ("niue", "NU"),
+            ("tokelau", "TK"),
+            ("pitcairn-islands", "PN"),
+            ("new-caledonia", "NC"),
+            ("polynesie-francaise", "PF"),
+            ("wallis-et-futuna", "WF"),
+            ("ile-de-clipperton", "FR-CP"),
+            // Europe
+            ("ireland-and-northern-ireland", "IE"),
+            ("bosnia-herzegovina", "BA"),
+            ("united-kingdom", "GB"),
+            ("czech-republic", "CZ"),
+            ("faroe-islands", "FO"),
+            ("liechtenstein", "LI"),
+            ("isle-of-man", "IM"),
+            ("netherlands", "NL"),
+            ("switzerland", "CH"),
+            ("luxembourg", "LU"),
+            ("montenegro", "ME"),
+            ("macedonia", "MK"),
+            ("lithuania", "LT"),
+            ("portugal", "PT"),
+            ("bulgaria", "BG"),
+            ("slovakia", "SK"),
+            ("slovenia", "SI"),
+            ("austria", "AT"),
+            ("belgium", "BE"),
+            ("belarus", "BY"),
+            ("croatia", "HR"),
+            ("denmark", "DK"),
+            ("estonia", "EE"),
+            ("finland", "FI"),
+            ("georgia", "GE"),
+            ("germany", "DE"),
+            ("hungary", "HU"),
+            ("iceland", "IS"),
+            ("moldova", "MD"),
+            ("romania", "RO"),
+            ("ukraine", "UA"),
+            ("albania", "AL"),
+            ("andorra", "AD"),
+            ("cyprus", "CY"),
+            ("france", "FR"),
+            ("greece", "GR"),
+            ("kosovo", "XK"),
+            ("latvia", "LV"),
+            ("monaco", "MC"),
+            ("norway", "NO"),
+            ("poland", "PL"),
+            ("serbia", "RS"),
+            ("sweden", "SE"),
+            ("turkey", "TR"),
+            ("italy", "IT"),
+            ("malta", "MT"),
+            ("spain", "ES"),
         ];
         for &(needle, code) in single {
-            if lower.contains(needle) {
+            let matched = lower == needle
+                || lower
+                    .strip_prefix(needle)
+                    .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('.'));
+            if matched {
                 return vec![Self::from_code(code)];
             }
         }
@@ -1255,6 +1631,52 @@ pub fn extract_admin(
         }
     }
 
+    // Single-entity country fallback (e.g. Pitcairn Islands with L2 only and 0 Admin1/Admin2)
+    if admin1_emitted == 0
+        && admin2_base_count == 0
+        && admin2_ward_count == 0
+        && country_emitted > 0
+    {
+        if let Some(cf) = features.first() {
+            let cf_polygons = cf.polygons.clone();
+            let cf_flags = cf.props.flags.clone();
+            eprintln!(
+                "  INFO: Single-entity country {} (id={}) has 0 Admin1/Admin2 -> also emitting as municipality",
+                country_name, country_rel.id
+            );
+            features.push(OutputFeature {
+                sort_key: (
+                    2,
+                    prof.code.clone(),
+                    country_name.clone(),
+                    country_name.clone(),
+                    country_rel.id,
+                ),
+                props: FeatureProperties {
+                    level: "municipality",
+                    admin_level: country_al,
+                    osm_id: country_rel.id,
+                    name: country_name.clone(),
+                    name_en: tag(country_rel, "name:en").map(str::to_string),
+                    name_ja: tag(country_rel, "name:ja").map(str::to_string),
+                    country: country_name.clone(),
+                    prefecture: None,
+                    city: None,
+                    ward: None,
+                    pref_code: None,
+                    jis_code: None,
+                    iso3166_1: Some(prof.iso1.clone()),
+                    iso3166_2: None,
+                    osm_ref: tag(country_rel, "ref").map(str::to_string),
+                    wikidata: tag(country_rel, "wikidata").map(str::to_string),
+                    flags: cf_flags,
+                },
+                polygons: cf_polygons,
+            });
+            admin2_base_count += 1;
+        }
+    }
+
     features.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
 
     // Write GeoJSON FeatureCollection (1 feature per line)
@@ -1465,4 +1887,64 @@ fn write_coord7<W: Write>(w: &mut W, val: f64) -> Result<()> {
         w.write_all(&buf[..end])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infers_oceania_profiles_without_directory_collision() {
+        let fiji = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/australia-oceania/fiji/fiji-261210.osm.pbf",
+        ));
+        assert_eq!(fiji.len(), 1);
+        assert_eq!(fiji[0].code, "FJ");
+
+        let continent = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/australia-oceania/australia-oceania-latest.osm.pbf",
+        ));
+        assert!(continent.is_empty());
+
+        let us_pac = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/australia-oceania/american-oceania/american-oceania-261210.osm.pbf",
+        ));
+        let codes: Vec<&str> = us_pac.iter().map(|p| p.code.as_str()).collect();
+        assert_eq!(codes, vec!["GU", "MP", "AS"]);
+    }
+
+    #[test]
+    fn infers_europe_profiles_and_avoids_substring_collisions() {
+        let fr = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/europe/france/france-261219.osm.pbf",
+        ));
+        assert_eq!(fr.len(), 1);
+        assert_eq!(fr[0].code, "FR");
+
+        // romania must not collide with oman
+        let ro = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/europe/romania/romania-261219.osm.pbf",
+        ));
+        assert_eq!(ro.len(), 1);
+        assert_eq!(ro[0].code, "RO");
+
+        let ci = CountryProfile::infer_profiles_from_path(Path::new(
+            "geofabrik/europe/guernsey-jersey/guernsey-jersey-261219.osm.pbf",
+        ));
+        let ci_codes: Vec<&str> = ci.iter().map(|p| p.code.as_str()).collect();
+        assert_eq!(ci_codes, vec!["GG", "JE"]);
+
+        for rollup in [
+            "geofabrik/europe/europe-latest.osm.pbf",
+            "geofabrik/europe/alps/alps-latest.osm.pbf",
+            "geofabrik/europe/dach/dach-latest.osm.pbf",
+            "geofabrik/europe/britain-and-ireland/britain-and-ireland-latest.osm.pbf",
+            "geofabrik/europe/great-britain/great-britain-latest.osm.pbf",
+        ] {
+            assert!(
+                CountryProfile::infer_profiles_from_path(Path::new(rollup)).is_empty(),
+                "rollup should be ignored: {rollup}"
+            );
+        }
+    }
 }
